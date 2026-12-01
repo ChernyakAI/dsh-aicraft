@@ -2,9 +2,9 @@
  * FILE: plugin/src/execution-accounting/pricing.ts
  * DESCRIPTION: Calculate estimates from bundled tariff snapshots
  */
-import type { PriceResult,PriceUsage } from './types.ts'
+import type { PriceResult, PriceUsage, TariffStatus } from './types.ts'
 /** Verified snapshots; retain older periods and bump ACCOUNTING_VERSION when prices/rules change. */
-export const ACCOUNTING_VERSION = 2026101504
+export const ACCOUNTING_VERSION = 2026112503
 export const PRICE_SOURCE = 'https://api-docs.deepseek.com/quick_start/pricing/'
 export const CALENDAR_SOURCE = 'https://english.beijing.gov.cn/workinginbeijing/laborrights/publicholidays/'
 // Effective dates come from official release announcements, not the date we checked the price page.
@@ -16,6 +16,7 @@ const prices = [
   { provider: 'deepseek-official', models: ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-flash-vision-exp'], from: FLASH_PRICE_FROM, input: 150, cache: 3, output: 600 },
   { provider: 'deepseek-official', models: ['deepseek-v4-pro'], from: PRO_PRICE_FROM, input: 660, cache: 22, output: 1980 },
 ] as const // USD nanodollars per token (rates per 1M tokens × 1000).
+const peakWindows = [[60, 240], [360, 600]] as const
 const holidays2026 = [['01-01','01-03'],['02-15','02-23'],['04-04','04-06'],['05-01','05-05'],['06-19','06-21'],['09-25','09-27'],['10-01','10-07']]
 
 /** Price one request by its actual route and recorded local start, never by today's clock. */
@@ -33,7 +34,7 @@ export function priceRequest(provider: string, model: string, startedAt: number,
 /** UTC weekday/window rules with the explicitly supplied Chinese holiday calendar. */
 export function isPeakTime(startedAt: number): boolean | null {
   const date = new Date(startedAt), minute = date.getUTCHours() * 60 + date.getUTCMinutes()
-  let peak = date.getUTCDay() >= 1 && date.getUTCDay() <= 5 && ((minute >= 60 && minute < 240) || (minute >= 360 && minute < 600))
+  let peak = date.getUTCDay() >= 1 && date.getUTCDay() <= 5 && peakWindows.some(([start, end]) => minute >= start && minute < end)
   if (peak) {
     const chinaDay = new Date(startedAt + 8 * 3600000).toISOString().slice(0,10)
     if (!chinaDay.startsWith('2026-')) return null
@@ -41,4 +42,24 @@ export function isPeakTime(startedAt: number): boolean | null {
     if (holidays2026.some(([from,to]) => day >= from && day <= to)) peak = false
   }
   return peak
+}
+
+
+/** Find the next possible tariff change using the original UTC windows.*/
+export function tariffStatus(now: number, choice: { enabled: boolean; generation: number }): TariffStatus {
+  const { enabled, generation } = choice
+  if (!enabled) return { mode: 'disabled', generation }
+  if (!Number.isFinite(new Date(now).getTime())) throw new RangeError('Invalid server time')
+  const peak = isPeakTime(now)
+  const dayMs = 24 * 60 * 60 * 1000
+  let day = Math.floor(now / dayMs) * dayMs
+  for (;; day += dayMs) {
+    const weekday = new Date(day).getUTCDay()
+    if (weekday === 0 || weekday === 6) continue
+    for (const minute of peakWindows.flat()) {
+      const boundary = day + minute * 60 * 1000
+      if (boundary > now) return { mode: peak === null ? 'unavailable' : peak ? 'peak' : 'off-peak',
+        generation, evaluatedAt: now, nextCheckAt: boundary }
+    }
+  }
 }

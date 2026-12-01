@@ -113,9 +113,11 @@ function finishError(error: unknown): void {
 /**
  * START_METHOD_diagnosticOperation
  * Observe a real operation, preserving its exact result and thrown error.
+ * For classified results, the owner records input acceptance at the validation boundary.
  */
 export async function diagnosticOperation<T>(
   source: DiagnosticSource, identity: Partial<DiagnosticContext>, execute: () => Promise<T>,
+  classify?: (result: T) => 'operation.completed' | 'operation.rejected' | 'operation.failed',
 ): Promise<T> {
   const parent = storage.getStore()
   if (!parent && !observers.size) return execute()
@@ -123,8 +125,8 @@ export async function diagnosticOperation<T>(
     diagnosticEvent('operation.started')
     try {
       const result = await execute()
-      diagnosticAccepted()
-      diagnosticEvent('operation.completed')
+      if (!classify) diagnosticAccepted()
+      diagnosticEvent(classify ? classify(result) : 'operation.completed')
       return result
     } catch (error) {
       try { finishError(error) } catch { /* An unrecordable failure still preserves the original error. */ }

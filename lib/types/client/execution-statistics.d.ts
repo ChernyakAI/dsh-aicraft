@@ -8,14 +8,19 @@ export interface StatisticsProps {
     t: Translator;
     workspaceId: string;
     taskId: string;
-    sessionId: string | null;
     active: boolean;
     revision: string;
-    running?: boolean;
-    load(workspaceId: string, taskId: string, sessionId: string | null, signal: AbortSignal): Promise<Statistics>;
+    includeCost: boolean;
+    costEpoch: number;
+    load(workspaceId: string, taskId: string, sessionId: string | null, signal: AbortSignal, includeCost: boolean): Promise<Statistics>;
+    steps: readonly {
+        id: string;
+        title: string;
+    }[];
+    archivedSessionIds: readonly string[];
     title?: string;
 }
 /**
  * Metrics have their own asynchronous lifecycle; they never block project, table or chat rendering.
  */
-export declare function ExecutionStatistics({ t, workspaceId, taskId, sessionId, active, revision, load, title, running }: StatisticsProps): import("react").JSX.Element | null;
+export declare function ExecutionStatistics({ t, workspaceId, taskId, active, revision, load, title, steps, archivedSessionIds, includeCost, costEpoch }: StatisticsProps): import("react").JSX.Element;

@@ -8,7 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { readRuns } from '../step-execution/history.ts'
-import { readTaskState } from '../task-management/queries.ts'
+import { readSavedTaskState } from '../task-management/queries.ts'
 import { artifactSummary, isKnowledgeFile, KNOWLEDGE_ROOT } from '../work-materials/artifact-files.ts'
 import type { ProjectConfig } from './config.ts'
 import { currentBranch,gitDirectory } from './git.ts'
@@ -123,13 +123,25 @@ export class ProjectWatch {
         watch.entries = entries
         for (const child of children) if (!watches.has(child)) await sync(child, initial, depth + 1)
       }
+      /**
+       * Resolve activity from validated task state and history, independently of the route and title.
+       */
       const activities = async () => {
-        if (taskId === null) { knownSessions.clear(); initializing = false; return [] }
-        const info = await this.ctx.fs.lstat(`.aicraft/tasks/${taskId}/state.json`, { cwd }, signal)
-        if (!info) { knownSessions.clear(); return [] }
-        await readTaskState(this.ctx.fs, cwd, taskId, signal)
-        const runs = await readRuns(this.ctx.fs, cwd, taskId, signal)
-        knownSessions = new Set(runs.map(run => run.sessionId)); initializing = false
+        let runs: Awaited<ReturnType<typeof readRuns>> = []
+        try {
+          if (taskId !== null) {
+            const info = await this.ctx.fs.lstat(`.aicraft/tasks/${taskId}/state.json`, { cwd }, signal)
+            if (info) {
+              await readSavedTaskState(this.ctx.fs, cwd, taskId, signal)
+              runs = await readRuns(this.ctx.fs, cwd, taskId, signal)
+            }
+          }
+        } catch {
+          signal.throwIfAborted()
+        } finally {
+          initializing = false
+        }
+        knownSessions = new Set(runs.map(run => run.sessionId))
         return runs.map((run) => {
           const agent = this.ctx.agents.get(brandString<SessionId>(run.sessionId))
           return nativeActivity.get(run.sessionId) ?? { id: run.sessionId, running: agent ? agent.status !== 'idle' : ['starting', 'running'].includes(run.status), revision: String(agent?.session.seq ?? run.finishedAt ?? run.startedAt) }
@@ -162,7 +174,12 @@ export class ProjectWatch {
             paths.add('$git/HEAD')
           }
           const changedPaths = [...paths]; paths.clear()
-          if (changedPaths.some(path => path.endsWith('/runs.json'))) {
+          const taskPath = `.aicraft/tasks/${taskId}`
+          // Legacy tasks resolve their routes from shared process templates.
+          if (taskId !== null && changedPaths.some(path => path === taskPath || path === `${taskPath}/runs.json`
+            || path === `${taskPath}/state.json` || path === `${taskPath}/process.json`
+            || path === '.aicraft/config' || path === '.aicraft/config/processes'
+            || /^\.aicraft\/config\/processes\/[^/]+\.jsonc$/.test(path))) {
             for (const activity of await activities()) if (!sessions.has(activity.id)) sessions.set(activity.id, activity)
           }
           const counts: ProjectChange['counts'] = []

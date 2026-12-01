@@ -5,8 +5,13 @@
 import { ownMessage, withUiMessage } from '../../ui-message.ts'
 import { advanceDispatch, sameAttempt } from '../domain/run-state.ts'
 import type { StartRunDependencies } from '../ports.ts'
-import type { CallContext, LastConfirmedState, OperationResult, RunObservation, RunRequest, RunView } from '../types.ts'
+import type { CallContext, LastConfirmedState, OperationProblem, OperationResult, RunObservation, RunRequest, RunView } from '../types.ts'
 import { OperationRefusal, OperationUncertainty, operationProblem, verification } from './observe-run.ts'
+
+function refusedProblem(problem: OperationProblem) {
+  const code = problem.code === 'outcome-unknown' ? 'dependency-unavailable' : problem.code
+  return { ...problem, code }
+}
 
 /**
  * Classify the whole launch by native receipt and publication, retaining uncertainty after possible acceptance.
@@ -19,6 +24,7 @@ export async function startRun(deps: StartRunDependencies, context: CallContext,
   let registrationMayHaveStarted = false
   let lookupCompleted = false
   let readingExisting = false
+  let dispatchRefusal: OperationProblem | undefined
   let lastConfirmedState: LastConfirmedState | undefined
   let confirmation: { run: RunView; messageId: string; observation?: RunObservation } | undefined
   try {
@@ -33,7 +39,7 @@ export async function startRun(deps: StartRunDependencies, context: CallContext,
           ...(previous.dispatch?.phase === 'accepted' ? { stepId: previous.stepId, sessionId: previous.sessionId } : {}) }
         let run = previous
         let recovered: Awaited<ReturnType<NonNullable<typeof deps.reader.acceptedMessage>>>
-        if (run.dispatch?.phase === 'rejected') throw withUiMessage(new OperationRefusal('dependency-unavailable', run.dispatch.reason ?? 'The original dispatch was rejected'), run.dispatch.reasonMessage ?? ownMessage({ key: 'dispatchRejected', details: run.dispatch.reason ? [run.dispatch.reason] : [] }))
+        if (run.dispatch?.phase === 'rejected') throw withUiMessage(new OperationRefusal(run.dispatch.reasonCode ?? 'dependency-unavailable', run.dispatch.reason ?? 'The original dispatch was rejected'), run.dispatch.reasonMessage ?? ownMessage({ key: 'dispatchRejected', details: run.dispatch.reason ? [run.dispatch.reason] : [] }))
         if (run.dispatch?.phase !== 'accepted') {
           externalMayHaveStarted = run.dispatch?.phase === 'submitting'
           recovered = await deps.reader.acceptedMessage?.(context, run, signal)
@@ -60,18 +66,15 @@ export async function startRun(deps: StartRunDependencies, context: CallContext,
         lastConfirmedState = { taskId, attemptId, runId: prepared.run.id }
         prepared.run = advanceDispatch(prepared.run, { phase: 'submitting', messageId: null, reason: null })
         await writer.save(prepared.run)
-        try { await deps.validateDispatch(context, taskId, prepared.run, signal) }
-        catch (error) {
-          const problem = operationProblem(context, error)
-          const rejected = advanceDispatch(prepared.run, { phase: 'rejected', messageId: null, reason: problem.message, reasonMessage: problem.uiMessage })
-          await writer.save({ ...rejected, status: 'failed', finishedAt: new Date().toISOString(), error: problem.message, errorMessage: problem.uiMessage })
-          return { operationStatus: 'rejected', problem: { ...problem, code: error instanceof OperationRefusal ? error.code : 'dependency-unavailable' } }
-        }
-        externalMayHaveStarted = true
-        let result: OperationResult<{ messageId: string }>
+        let result: OperationResult<{ messageId: string }> | undefined
         let recovered: Awaited<ReturnType<NonNullable<typeof deps.reader.acceptedMessage>>>
-        try { result = await deps.runtime.start(context, prepared, signal) }
-        catch (error) { result = { operationStatus: 'unknown', problem: operationProblem(context, error), verification: check } }
+        try { await deps.validateDispatch(context, taskId, prepared.run, signal) }
+        catch (error) { result = { operationStatus: 'rejected', problem: refusedProblem(operationProblem(context, error)) } }
+        if (!result) {
+          externalMayHaveStarted = true
+          try { result = await deps.runtime.start(context, prepared, signal) }
+          catch (error) { result = { operationStatus: 'unknown', problem: operationProblem(context, error), verification: check } }
+        }
         if (result.operationStatus === 'unknown') {
           const uncertain = result
           try { recovered = await deps.reader.acceptedMessage?.(context, prepared.run, signal) }
@@ -81,9 +84,12 @@ export async function startRun(deps: StartRunDependencies, context: CallContext,
         }
         if (result.operationStatus === 'rejected') {
           externalMayHaveStarted = false
-          const rejected = advanceDispatch(prepared.run, { phase: 'rejected', messageId: null, reason: result.problem.message, reasonMessage: result.problem.uiMessage })
-          await writer.save({ ...rejected, status: 'failed', finishedAt: new Date().toISOString(), error: result.problem.message, errorMessage: result.problem.uiMessage })
-          return result
+          const problem = refusedProblem(result.problem)
+          dispatchRefusal = problem
+          const rejected = advanceDispatch(prepared.run, { phase: 'rejected', messageId: null, reason: problem.message,
+            reasonCode: problem.code, reasonMessage: problem.uiMessage })
+          await writer.save({ ...rejected, status: 'failed', finishedAt: new Date().toISOString(), error: problem.message, errorMessage: problem.uiMessage })
+          return { operationStatus: 'rejected', problem }
         }
         const accepted = advanceDispatch(prepared.run, { phase: 'accepted', messageId: result.value.messageId, reason: null })
         lastConfirmedState = { taskId, attemptId, runId: accepted.id, stepId: accepted.stepId, sessionId: accepted.sessionId }
@@ -112,6 +118,11 @@ export async function startRun(deps: StartRunDependencies, context: CallContext,
       response: { state: 'unknown', reason: problem.message, ...presentation },
       result: null,
     } }
+    if (dispatchRefusal) return {
+      operationStatus: 'unknown',
+      problem: { ...dispatchRefusal, code: 'outcome-unknown', cause: problem.message },
+      verification: check, lastConfirmedState,
+    }
     return error instanceof OperationRefusal && !externalMayHaveStarted
       || !registrationMayHaveStarted && !externalMayHaveStarted && !(error instanceof OperationUncertainty)
       && !readingExisting && (lookupCompleted || error instanceof OperationRefusal)

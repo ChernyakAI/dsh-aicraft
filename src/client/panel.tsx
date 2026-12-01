@@ -9,17 +9,21 @@ import type { WorkspaceSnapshot,WorkspaceView } from '@deepseek-ai/dsh-api-works
 import { Button,IconListPenOutlineRegular,IconRefreshOutlineRegular,IconSettingsOutlineRegular,IconWarningTriangleOutlineRegular,Modal,SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace,PropsLocale,PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { CreateTaskRequest,TaskCreationConfirmation,InitializeProjectRequest,MaterialDocument,MaterialGroup,ProcessDefinition,ProcessDocument,ProcessTemplateLanguage,ProjectChange,ProjectPresence,ProjectSettings,ProjectView,RoleDocument,RunModel,RunView,SessionActivity,ExecutionStatistics as Statistics,TaskView } from 'dsh-aicraft/types'
-import { useCallback,useEffect,useId,useRef,useState,type ReactNode } from 'react'
+import type { CreateTaskRequest,TaskCreationConfirmation,InitializeProjectRequest,MaterialDocument,MaterialGroup,McpPanelSnapshot,ProcessDefinition,ProcessDocument,ProcessTemplateLanguage,ProjectChange,ProjectPresence,ProjectSettings,ProjectView,RoleDocument,RunModel,RunView,SessionActivity,ExecutionStatistics as Statistics,TaskView } from 'dsh-aicraft/types'
+import { useCallback,useEffect,useLayoutEffect,useId,useRef,useState,type CSSProperties,type ReactNode } from 'react'
 import { checkTaskCreation } from '../dsh-integration/creation-result.ts'
 import { OperationPresentationError } from '../dsh-integration/operation-result.ts'
 import type { VerificationRequest } from '../types.ts'
 import { isCreationRefusal,latestCreation,type TaskCreationAttempt } from './task-creation.ts'
 import { CreateTaskForm } from './create-task.tsx'
+import { TariffIndicator } from './tariff-indicator.tsx'
+import type { TariffStatus } from '../types.ts'
+import type { CostPreferenceSnapshot } from '../dsh-integration/appearance-settings.tsx'
 import { ExecutionStatistics } from './execution-statistics.tsx'
 import { InitializeProject } from './initialize-project.tsx'
 import { TaskRequestDialog } from './material-editor.tsx'
 import { MaterialsBrowser } from './materials-browser.tsx'
+import { TaskFooter } from './mcp-connections-panel.tsx'
 import { ProjectPicker,TaskPicker } from './pickers.tsx'
 import { ProcessSettings } from './process-settings.tsx'
 import { projectReader } from './project-sync.ts'
@@ -37,8 +41,12 @@ export interface PanelFace {
   /** Identify workspaces containing the AICraft directory. */
   loadProjects(signal: AbortSignal): Promise<ProjectPresence[]>
   /** Read the current task for a registered project. */
-  statistics(workspaceId: string, taskId: string, sessionId: string | null, signal: AbortSignal): Promise<Statistics>
+  statistics(workspaceId: string, taskId: string, sessionId: string | null, signal: AbortSignal, includeCost: boolean): Promise<Statistics>
+  useCostPreference(): CostPreferenceSnapshot
+  readCostStatus(signal: AbortSignal): Promise<TariffStatus>
   followProject(workspaceId: string, taskId: string | null, signal: AbortSignal): AsyncIterable<ProjectChange>
+  /** Follow the current profile while the selected task is displayed.*/
+  followMcpPanel(signal: AbortSignal): AsyncIterable<McpPanelSnapshot>
   loadProject(workspaceId: string, signal: AbortSignal): Promise<ProjectView>
   /** Prepare missing project files. */
   prepareProject(workspaceId: string, request: InitializeProjectRequest): Promise<ProjectView>
@@ -80,17 +88,24 @@ type Operation = 'prepare' | 'create' | 'goto' | 'return' | 'skip' | 'complete' 
 interface PendingLaunch { workspaceId: string; taskId: string; attemptId: string; message: Notice; verification?: VerificationRequest }
 /**
  * START_METHOD_AicraftPanel
- * Render project controls and show the server connection error only on failure.
+ * Render project controls and the fixed footer for the selected task.
  * @param props - Slot-owned translations and server operation.
  * @returns The AICraft panel.
  */
-export function AicraftPanel({ t, checkConnection, loadProjects, loadProject, followProject, statistics, prepareProject,
+export function AicraftPanel({ t, checkConnection, loadProjects, loadProject, followProject, followMcpPanel, statistics,
+  useCostPreference, readCostStatus, prepareProject,
   createTask, goToStep, returnStep, skipStep, completeStep, closeTask, reopenTask, startStep, observeRun, loadMaterials, loadMaterial,
-  saveMaterial, setStepModel, deleteStepMaterials, openMaterial, openProjectRules, showStepPrompt, modelCatalog, loadSettings,
+  saveMaterial, setStepModel, deleteStepMaterials,
+  openMaterial, openProjectRules, showStepPrompt, modelCatalog, loadSettings,
   saveProcess, saveRole, deleteRole, openExecutor, stopGenerating, archiveChat, useWorkspaces, useConnectionGeneration,
   sessionId, visible }:
 PanelProps): ReactNode {
   const connectionGeneration = useConnectionGeneration()
+  const costPreference = useCostPreference()
+  const costEnabled = costPreference.status === 'ready' && costPreference.enabled === true
+  const tariff = <TariffIndicator t={t} load={readCostStatus} active={visible && connectionGeneration !== null && costEnabled}
+    epoch={costPreference.epoch} />
+
   const workspaces: readonly WorkspaceView[] = useWorkspaces((snapshot: WorkspaceSnapshot) => snapshot.items)
   const archivedSessionIds = useWorkspaces((snapshot: WorkspaceSnapshot) => snapshot.archivedSessionIds)
   const [requestDialog, setRequestDialog] = useState<{
@@ -144,20 +159,40 @@ PanelProps): ReactNode {
   const project = selected?.workspaceId === snapshotProjectId ? projectSnapshot : null
   const readingState = Boolean(selected && (taskPhase === 'loading' || (!project && taskPhase !== 'failed')))
   const snapshot = project?.task
-  const [taskSelection, setTaskSelection] = useState<{ workspaceId: string; taskId: string } | null>(null)
+  const [taskSelections, setTaskSelections] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const selectedTaskId = selected && taskSelections.get(selected.workspaceId)
+  /** Keep each project's task selection when another project is opened.*/
+  const selectTask = useCallback((workspaceId: string, taskId: string) => {
+    setTaskSelections(previous => new Map(previous).set(workspaceId, taskId))
+  }, [])
   const allTasks = snapshot?.allTasks ?? []
-  const viewedTask = (taskSelection?.workspaceId === selected?.workspaceId ? allTasks.find(task =>
-    task.id === taskSelection?.taskId) : undefined)
-    ?? snapshot?.tasks[0] ?? allTasks[0]
+  const viewedTask = allTasks.find(task => task.id === selectedTaskId) ?? snapshot?.tasks[0] ?? allTasks[0]
   const isRunRunning = (run: RunView) => sessionActivity[run.sessionId]?.running ?? ['starting', 'running'].includes(run.status)
-  const taskRunning = viewedTask?.runs.some(isRunRunning) ?? false
+  const taskRunning = viewedTask?.runs?.some(isRunRunning) ?? false
   const canManageTask = snapshot?.kind === 'task' && viewedTask?.id === snapshot.tasks[0]?.id
-  const readOnlyProject = snapshot?.kind === 'ambiguous'
+  const openTasks = allTasks.filter(task => task.status === 'open')
+  const readOnlyProject = snapshot?.ambiguous ?? false
   const blockedStepActions = readOnlyProject || snapshot?.kind === 'invalid' || Boolean(pendingCreation)
   useEffect(() => {
     if (selected && project) window.dispatchEvent(new CustomEvent('aicraft:project-readonly', { detail: { workspaceId: selected.workspaceId, readOnly: readOnlyProject } }))
   }, [selected?.workspaceId, Boolean(project), readOnlyProject])
   const scrollRef = useRef<HTMLDivElement>(null)
+  const [taskMinimum, setTaskMinimum] = useState(80)
+  /** Keep the last task control and its surrounding padding reachable in a short panel.
+   */
+  useLayoutEffect(() => {
+    const node = scrollRef.current
+    const last = node?.querySelector<HTMLElement>('.aicraft-task-action:last-child')
+    if (!last) return
+    const measure = () => {
+      const height = last.getBoundingClientRect().height
+      if (height > 0) setTaskMinimum(Math.ceil(height + 40))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(last)
+    return () => observer.disconnect()
+  })
   const resetScroll = useCallback(() => { scrollRef.current?.scrollTo({ top: 0 }) }, [])
   const sectionId = useId()
   const [section, setSection] = useState<'task' | 'settings'>('task')
@@ -198,7 +233,7 @@ PanelProps): ReactNode {
     )
     return () => { active = false }
   }, [checkConnection, refresh, connectionGeneration])
-  const hasActiveRun = allTasks.some(task => task.runs.some(isRunRunning))
+  const hasActiveRun = allTasks.some(task => task.runs?.some(isRunRunning))
   const [watchError, setWatchError] = useState<Notice | null>(null)
   const [watchReady, setWatchReady] = useState(false)
   useEffect(() => { setSessionActivity({}) }, [selected?.workspaceId, viewedTask?.id])
@@ -225,7 +260,7 @@ PanelProps): ReactNode {
         if (attempt && attempt === current && ['created', 'unknown'].includes(attempt.outcome)) {
           const check = checkTaskCreation(workspaceId, attempt.taskIdentifier, value)
           updateAttempt(workspaceId, previous => ({ ...previous!, check }))
-          if (check.outcome === 'found') setTaskSelection({ workspaceId, taskId: attempt.taskIdentifier })
+          if (check.outcome === 'found') selectTask(workspaceId, attempt.taskIdentifier)
         }
         setReadError(null)
         synchronized = true
@@ -284,12 +319,13 @@ PanelProps): ReactNode {
       }
     })()
     return () => { requestProjectRead.current = null; controller.abort() }
-  }, [selected?.workspaceId, viewedTask?.id, visible, operation, followProject, loadProject, refresh, connectionGeneration])
+  }, [selected?.workspaceId, viewedTask?.id, visible, section, operation,
+    followProject, loadProject, refresh, connectionGeneration, selectTask])
   /**
    * Serialize panel mutations and display their result or the confirmation and refresh failure.
    */
   const executeMutation = async (kind: Operation, call: (workspaceId: string) => Promise<ProjectView>, succeeded?: () =>
-  void): Promise<void> => {
+  void, failed?: (workspaceId: string, error: unknown) => boolean): Promise<void> => {
     if (!selected || operation !== 'idle') return
     const workspaceId = selected.workspaceId
     setOperation(kind)
@@ -298,11 +334,11 @@ PanelProps): ReactNode {
       const value = await call(workspaceId)
       setSnapshotProjectId(workspaceId)
       setSnapshot(value)
-      if (kind === 'close' || kind === 'reopen') setTaskSelection({ workspaceId, taskId: viewedTask!.id })
+      if (kind === 'close' || kind === 'reopen') selectTask(workspaceId, viewedTask!.id)
       setProjectPresence(items => [...items.filter(item => item.workspaceId !== workspaceId), { workspaceId, hasAicraft: value.prepared }])
       succeeded?.()
     } catch (error) {
-      setOperationError({ projectId: workspaceId, message: notice(error) })
+      if (!failed?.(workspaceId, error)) setOperationError({ projectId: workspaceId, message: notice(error) })
       if (kind !== 'create') setRefresh(value => value + 1)
     } finally {
       setOperation('idle')
@@ -382,6 +418,32 @@ PanelProps): ReactNode {
   const taskPath = viewedTask ? `.aicraft/tasks/${viewedTask.id}` : null
   const taskBranch = viewedTask?.createdBranch
   const branchMismatch = Boolean(section === 'task' && project?.branch && taskBranch && taskBranch !== project.branch)
+  const showTaskFooter = Boolean(visible && section === 'task' && !initializing && viewedTask)
+  const showPanelContext = showTaskFooter || visible && costEnabled
+  const projectPathCaption = `${t('projectPath')}:`
+  const branchCaption = `${t('branch')}:`
+  const projectPathLabel = selected ? `${projectPathCaption} ${selected.path}` : null
+  const taskPathLabel = taskPath ? t('taskPathLabel', { path: taskPath }) : null
+  const footerCaptionStyle: CSSProperties = { fontWeight: 600 }
+  const footerPathStyle: CSSProperties = { display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+  const mainBranchColor = project?.branch === 'main' || project?.branch === 'master'
+    ? 'var(--aicraft-branch, #ad6262)' : undefined
+  const branchWarningColor = 'var(--aicraft-error, var(--dsw-alias-state-error-primary, #dc2626))'
+  /** Keep the caption visible and use the same full name for the clipped value and its tooltip.
+   */
+  const footerBranchRow = (caption: string, name: string, color?: string) => <div title={name} style={{ color, display: 'flex', minWidth: 0 }}>
+    <strong style={{ ...footerCaptionStyle, flexShrink: 0, whiteSpace: 'pre' }}>{caption}{' '}</strong>
+    <span style={{ ...footerPathStyle, minWidth: 0 }}>{name}</span>
+  </div>
+  const branchDetails = project?.branch && <p role={branchMismatch ? 'status' : undefined} style={{ margin: '8px 0 0', minWidth: 0, fontSize: 12, lineHeight: 1.5, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, opacity: branchMismatch ? 1 : 0.65, color: branchMismatch ? branchWarningColor : (mainBranchColor ?? 'inherit') }}>
+    <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+      {branchCaption}{' '}{project.branch}
+    </span>
+    {branchMismatch && <>
+      <span aria-hidden="true" style={{ display: 'inline-flex', flexShrink: 0 }}><IconWarningTriangleOutlineRegular size={14} /></span>
+      <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{t('createdBranch')}: {taskBranch}</span>
+    </>}
+  </p>
   const manualRefreshing = Boolean(selected && refreshRequest?.workspaceId === selected.workspaceId)
   const taskRefreshVisible = Boolean(selected && project?.prepared && !readingState && section === 'task' && !initializing)
   const refreshControl = selected && <Button type="button" variant="ghost" title={operation !== 'idle'
@@ -396,8 +458,8 @@ PanelProps): ReactNode {
       <IconRefreshOutlineRegular size={18} />
     </span>
   </Button>
-  return <div ref={scrollRef} className="aicraft-text-surface" style={{ flex: '1 1 0', minHeight: 0, width: '100%', overflowY: 'auto' }}>
-    <section style={{ padding: 20, width: '100%', boxSizing: 'border-box' }} aria-label="AICraft">
+  const panelContent = <div ref={scrollRef} className="aicraft-panel-scroll" style={{ flex: '1 0 0', minHeight: taskMinimum, overflowY: 'auto', scrollbarGutter: 'stable' }}>
+    <div style={{ padding: 20, width: '100%', boxSizing: 'border-box' }}>
       <style>{'.aicraft-destructive-confirm { color: var(--dsw-alias-state-error-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent); background: var(--dsw-alias-interactive-bg-hover-danger); } .aicraft-destructive-confirm:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 18%, transparent); } .aicraft-destructive-confirm:active:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 24%, transparent); } .aicraft-step-menu [role="separator"] { height: 1px; min-height: 1px; flex-shrink: 0; background: var(--dsw-alias-border-l3); } section[aria-label="AICraft"] .aicraft-init-project { background: var(--dsw-alias-interactive-bg-hover); border: 1px solid var(--dsw-alias-border-l3); transition: background-color 100ms, filter 100ms; } section[aria-label="AICraft"] .aicraft-init-project:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); } section[aria-label="AICraft"] .aicraft-init-project:active:not(:disabled) { filter: brightness(0.95); } .aicraft-task-menu > [role="presentation"] { max-height: 260px; overflow-y: auto; } .aicraft-task-menu [role="menuitem"] { height: 52px; box-sizing: border-box; }'}</style>
       <style>{'.aicraft-view-tabs[role="tablist"] { background: var(--aicraft-stage-header, var(--dsw-alias-interactive-bg-hover)); } .aicraft-task-action { border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-interactive-bg-hover); box-shadow: 0 1px 2px #0000000c; transition: background-color 120ms, box-shadow 120ms, transform 80ms; } .aicraft-task-action:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); box-shadow: 0 2px 4px #00000014; } .aicraft-task-action:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }'}</style>
       <style>{'@keyframes aicraft-refresh { to { transform: rotate(360deg); } } .aicraft-refreshing { animation: aicraft-refresh 1s linear infinite; } @media (prefers-reduced-motion: reduce) { .aicraft-refreshing { animation: none; } }'}</style>
@@ -414,7 +476,7 @@ PanelProps): ReactNode {
             onClick={() => setSection('settings')} style={{ flex: '0 0 40px', width: 40, height: 40, border: '1px solid var(--aicraft-border, #8090a060)', borderRadius: 7, padding: 0 }}>
             <IconSettingsOutlineRegular size={18} />
           </Button>}
-          {selected && <span title={`${t('projectPath')}: ${selected.path}`} style={{ flex: '1 1 180px', minWidth: 0, fontSize: 12, opacity: 0.65, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t('projectPath')}: {selected.path}</span>}
+          {!showPanelContext && projectPathLabel && <span title={projectPathLabel} style={{ flex: '1 1 180px', minWidth: 0, fontSize: 12, opacity: 0.65, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{projectPathLabel}</span>}
           {selected && project && !readingState && needsInitialization && !initializing && <Button variant="ghost" className="aicraft-init-project" disabled={operation !== 'idle' || taskPhase === 'loading'} onClick={() => setInitializingProjectId(selected.workspaceId)}
             style={{ height: 40, borderRadius: 7, whiteSpace: 'nowrap' }}>{t(operation === 'prepare' ? 'preparing' : 'initProject')}</Button>}
         </div>
@@ -445,21 +507,15 @@ PanelProps): ReactNode {
             <span style={{ flex: '0 0 auto', minWidth: 56, whiteSpace: 'nowrap' }}>{t('taskPicker')}:</span>
             <TaskPicker tasks={allTasks} selectedId={viewedTask?.id ?? ''} busy={operation !== 'idle' || taskPhase === 'loading' || settingsDirty} t={t}
               create={() => setCreatingTaskProjectId(selected.workspaceId)} canCreate={snapshot?.kind === 'empty' && !project.creationIssue && !pendingCreation}
-              select={taskId => setTaskSelection({ workspaceId: selected.workspaceId, taskId })} />
+              select={taskId => selectTask(selected.workspaceId, taskId)} />
             {viewedTask && <Button type="button" variant="outline" title={t('uiTaskRequest')} aria-label={t('uiTaskRequest')} disabled={readOnlyProject || operation !== 'idle' || settingsDirty}
               onClick={() => setRequestDialog({ workspaceId: selected.workspaceId, workspaceTitle: selected.title, taskId:
                  viewedTask.id, taskTitle: viewedTask.title })}
               style={{ flex: '0 0 40px', width: 40, height: 40, padding: 0, borderRadius: 7 }}><IconListPenOutlineRegular size={18} /></Button>}
             {taskRefreshVisible && refreshControl}
-            {taskPath && <span title={t('taskPathLabel', { path: taskPath })} style={{ flex: '1 1 180px', minWidth: 0, fontSize: 12, opacity: 0.65, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t('uiTaskPath')} {taskPath}</span>}
+            {!showPanelContext && taskPathLabel && <span title={taskPathLabel} style={{ flex: '1 1 180px', minWidth: 0, fontSize: 12, opacity: 0.65, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{taskPathLabel}</span>}
           </div>
-          {project?.branch && <p role={branchMismatch ? 'status' : undefined} style={{ margin: '8px 0 0', minWidth: 0, fontSize: 12, lineHeight: 1.5, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, opacity: branchMismatch ? 1 : 0.65, color: branchMismatch ? 'var(--aicraft-error, #dc2626)' : ['master', 'main'].includes(project.branch) ? 'var(--aicraft-branch, #ad6262)' : 'inherit' }}>
-            <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{t('branch')}: {project.branch}</span>
-            {branchMismatch && <>
-              <span aria-hidden="true" style={{ display: 'inline-flex', flexShrink: 0 }}><IconWarningTriangleOutlineRegular size={14} /></span>
-              <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{t('createdBranch')}: {taskBranch}</span>
-            </>}
-          </p>}
+          {!showPanelContext && branchDetails}
           </>}
           {project?.prepared && !readingState && <div style={{ maxWidth: 300, margin: '14px 0' }}>
             <SegmentedControl className="aicraft-view-tabs" id={modeId} value={mode} label={t('views')} disabled={settingsDirty || operation !== 'idle'}
@@ -482,15 +538,17 @@ PanelProps): ReactNode {
               <CreateTaskForm key={`${projectId}:refused`} project={project} initial={creation.request} busy={operation !== 'idle'} t={t} submit={submitCreation} />}
             {(snapshot?.kind === 'invalid' || snapshot?.kind === 'ambiguous') && <div role="alert">
               <p>{t(snapshot.kind)}</p>
+              {snapshot.kind === 'invalid' && readOnlyProject && <p>{t('ambiguous')}</p>}
               <ul>{snapshot.issues.map((issue, index) => <li key={issue} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{messageText(t, snapshot.issueMessages?.[index],
-                issue)}</li>)}{snapshot.tasks.map(task => <li key={task.id}>{
+                issue)}</li>)}{readOnlyProject && openTasks.map(task => <li key={task.id}>{
                 task.title}</li>)}</ul>
             </div>}
             {viewedTask && !pendingCreation && [viewedTask].map(task => <div key={task.id} style={{ marginTop: 24 }}>
               <TaskStages task={task} busy={operation !== 'idle'} t={t} showStageMaterials={showStageMaterials}
                 actions={step => <StepActions step={step} previousSteps={task.steps.slice(0, task.steps.findIndex(item => item.id === step.id)).filter(item => item.status !== 'cancelled')}
                   returnTo={stepId => executeMutation('return', workspaceId => returnStep(workspaceId, task.id, step.id, stepId))} current={task.currentStep === step.id && step.status === 'current'} blocked={blockedStepActions}
-                  disabled={!canManageTask || operation !== 'idle' || taskRunning} busy={operation !== 'idle'} t={t}
+                  disabled={!canManageTask || operation !== 'idle' || taskRunning}
+                  busy={operation !== 'idle'} t={t}
                   prompt={() => { void executeMutation('prompt', async (workspaceId) => { await showStepPrompt(workspaceId, selected!.title, task.id, step.id); return loadProject(workspaceId, new AbortController().signal) }) }}
                   run={() => launch(task.id, step.id, null)}
                   modelCatalog={modelCatalog}
@@ -507,8 +565,8 @@ PanelProps): ReactNode {
                 </div>
               </Modal>}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 12, flexWrap: 'wrap' }}>
-                <ExecutionStatistics t={t} key={`${selected!.workspaceId}:${task.id}`} title={t('uiTaskTotals')} workspaceId={selected!.workspaceId} taskId={task.id} sessionId={null}
-                  active={visible && watchReady && section === 'task' && mode === 'stages'} revision={JSON.stringify([task.runs.filter(run => !['starting', 'running'].includes(run.status)).map(run => [run.id, run.finishedAt]), Object.values(sessionActivity).filter(item => item.completed).map(item => [item.id, item.completed])])} load={statistics} />
+                {task.runs !== null && <ExecutionStatistics t={t} key={`${selected!.workspaceId}:${task.id}`} title={t('uiTaskTotals')} workspaceId={selected!.workspaceId} taskId={task.id} steps={task.steps} archivedSessionIds={archivedSessionIds}
+                  active={visible && watchReady && section === 'task' && mode === 'stages'} revision={JSON.stringify([task.runs.filter(run => !['starting', 'running'].includes(run.status)).map(run => [run.id, run.finishedAt]), Object.values(sessionActivity).filter(item => item.completed).map(item => [item.id, item.completed])])} load={statistics} includeCost={costEnabled} costEpoch={costPreference.epoch} />}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexShrink: 0 }}>
                   {operation !== 'idle' && <span role="status">{t('saving')}</span>}
                   <Button type="button" variant="outline" className="aicraft-task-action" disabled={!canManageTask || operation !== 'idle' || taskRunning} onClick={() => setFinishingTask(task.id)}>{t('closeTask')}</Button>
@@ -520,7 +578,6 @@ PanelProps): ReactNode {
                 <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{noticeText(t, pendingStart.message)} {t('uiCheckThisOriginalLaunchBeforeStartingAnotherOne')}</p>
                 <Button variant="outline" onClick={() => { void checkStart() }}>{t('uiCheckOriginalLaunch')}</Button>
               </div>}
-              <RunHistory observeRun={observeRun} task={task} workspaceId={selected!.workspaceId} statistics={statistics} active={visible && watchReady && section === 'task' && mode === 'stages'} readOnly={readOnlyProject} sessionActivity={sessionActivity} archivedSessionIds={archivedSessionIds} t={t} openExecutor={openExecutor} stopGenerating={stopGenerating} archiveChat={archiveChat} />
             </div>)}
           </div>
           {project?.prepared && !readingState && mode === 'materials' && selected && <div id={`${modeId}-materials-panel`} role="tabpanel" aria-labelledby={`${modeId}-materials`}>
@@ -543,6 +600,41 @@ PanelProps): ReactNode {
             saveRole} deleteRole={deleteRole} modelCatalog={modelCatalog} dirtyChanged={setSettingsDirty}
           saved={() => requestProjectRead.current?.()} />
         </div>}
+      </div>
+    </div>
+  </div>
+  const panelContext = <div className="aicraft-task-footer-context" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'left' }}>
+    {showPanelContext && <>
+      {projectPathLabel && <span title={projectPathLabel} style={footerPathStyle}>
+        <strong style={footerCaptionStyle}>{projectPathCaption}</strong>{' '}{selected?.path}
+      </span>}
+      {section === 'task' && taskPathLabel && <span title={taskPathLabel} style={footerPathStyle}>
+        <strong style={footerCaptionStyle}>{t('taskPathLabel', { path: '' })}</strong>{taskPath}
+      </span>}
+      {project?.branch && (branchMismatch && taskBranch
+        ? <div role="status" style={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', alignItems: 'center', columnGap: 6, color: branchWarningColor }}>
+          <span aria-hidden="true" style={{ display: 'inline-flex' }}><IconWarningTriangleOutlineRegular size={14} /></span>
+          <div>
+            {footerBranchRow(branchCaption, project.branch)}
+            {footerBranchRow(`${t('createdBranch')}:`, taskBranch)}
+          </div>
+        </div>
+        : footerBranchRow(branchCaption, project.branch, mainBranchColor))}
+    </>}
+    {tariff}
+  </div>
+  return <div className="aicraft-text-surface" data-aicraft-context={JSON.stringify([selected?.workspaceId, viewedTask?.id])} style={{ display: 'flex', flexDirection: 'column', flex: '1 1 0', minHeight: 0, width: '100%' }}>
+    <section aria-label="AICraft" className="aicraft-panel-shell"
+      style={{ flex: '1 1 0', minHeight: 0, overflowY: 'auto', scrollbarGutter: 'stable' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 'min-content' }}>
+        {panelContent}
+        {viewedTask && !pendingCreation && <RunHistory key={JSON.stringify([selected!.workspaceId, viewedTask.id])} observeRun={observeRun}
+          task={viewedTask} workspaceId={selected!.workspaceId}
+          hidden={section !== 'task' || initializing || mode !== 'stages'}
+          readOnly={readOnlyProject || viewedTask.runs === null} sessionActivity={sessionActivity} archivedSessionIds={archivedSessionIds}
+          t={t} openExecutor={openExecutor} stopGenerating={stopGenerating} archiveChat={archiveChat} />}
+        {showTaskFooter ? <TaskFooter t={t} follow={followMcpPanel}>{panelContext}</TaskFooter>
+          : showPanelContext && <div style={{ padding: '8px 12px' }}>{panelContext}</div>}
       </div>
     </section>
   </div>

@@ -3,8 +3,26 @@
  * DESCRIPTION: Define the shared message keys and their original parameter names
  */
 export interface MessageParameters {
+  inputCacheHit: { }
+  modelToolTime: { }
+  chatBreakdown: {  }
+  noStatisticsChats: {  }
+  modelTime: {  }
+  toolTime: {  }
+  statisticsPartial: { value: string }
+  statisticsTimingDistributionIncomplete: {  }
+  statisticsSpeedHint: { }
+  statisticsSpeedNoSamples: { }
+  statisticsSpeedZeroDuration: { }
+  statisticsSpeedMissingBoundary: { }
+  statisticsSpeedMissingFirst: { }
+  statisticsSpeedMissingOutput: { }
+  statisticsSpeedUnconfirmedRoute: { }
+  statisticsArchived: {  }
+
   themeNamespacesUnavailable: { }
   themeConnectionChanged: { }
+  costConnectionChanged: { }
   panel: {  }
   subtitle: {  }
   project: {  }
@@ -301,6 +319,14 @@ export interface MessageParameters {
   reasonTheNativeMessageSenderDoesNotMatchTheSavedConversationPair: {  }
   reasonTheHostIsMissingRequiredNativeExecutionServicesValue0: { value0: string | number }
   reasonEarlyExecutorAccountingIsUnavailable: {  }
+  reasonExecutorPresetUnavailable: { preset: string }
+  edtPresetPermissionUnavailable: undefined
+  reasonCannotSelectExecutorPreset: undefined
+  reasonResolvedModelChangedDuringLaunch: undefined
+  reasonEdtPresetProfileUnavailable: undefined
+  reasonEdtPresetProfileChangedDuringLaunch: undefined
+  reasonTaskDataChangedDuringLaunch: undefined
+  reasonEdtPresetPermissionChangedDuringLaunch: undefined
   reasonTheActualCallingAgentIsNoLongerLive: {  }
   reasonTheHostMustProvideTheExactSpawnBackend: {  }
   reasonTheSpawnBackendCannotPrepareAContinuableExecutor: {  }
@@ -378,6 +404,8 @@ export interface MessageParameters {
   requestGroup: {  }
   knowledgeGroup: {  }
   invalidTaskState: {  }
+  taskReadAccessDenied: {  }
+  taskReadSourceUnavailable: {  }
   invalidProcess: {  }
   invalidRunHistory: {  }
   sourceUnavailable: {  }
@@ -425,7 +453,7 @@ export interface MessageParameters {
   initializeProject: {  }
   selectProcess: {  }
   executionInputsUnavailable: {  }
-  taskReadFailed: { path: string | number }
+  runHistoryReadFailed: { path: string | number }
   prepareFirst: {  }
   closeCurrentFirst: {  }
   addProcessFirst: {  }

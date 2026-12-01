@@ -8,20 +8,18 @@ import { Button,IconArchiveOutlineRegular,IconQueueOutlineRegular,IconStopFillRe
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { RunView,SessionActivity,TaskView } from 'dsh-aicraft/types'
-import { useState,type ReactNode } from 'react'
-import { ExecutionStatistics } from './execution-statistics.tsx'
+import { useId,useLayoutEffect,useRef,useState,type ReactNode } from 'react'
 import { modelLabel } from './step-model-dialog.tsx'
 import { CallerConversation } from './task-view.tsx'
 
-/** Latest executor chats first, with native opening and confirmed panel cancellation.
+/** Render a collapsible task journal with retained capacity and native conversation actions.
  */
-export function RunHistory({ readOnly, task, workspaceId, statistics, active, sessionActivity, archivedSessionIds, t,
+export function RunHistory({ readOnly, hidden, task, workspaceId, sessionActivity, archivedSessionIds, t,
   openExecutor, stopGenerating, archiveChat, observeRun }: {
   readOnly: boolean
+  hidden: boolean
   task: TaskView
   workspaceId: string
-  statistics: PanelFace['statistics']
-  active: boolean
   sessionActivity: Record<string, SessionActivity & { completed: string }>
   archivedSessionIds: readonly SessionId[]
   stopGenerating(sessionId: string): Promise<void>
@@ -31,6 +29,12 @@ export function RunHistory({ readOnly, task, workspaceId, statistics, active, se
   observeRun: PanelFace['observeRun']
 }): ReactNode {
   const [visibleCount, setVisibleCount] = useState(3)
+  const [expanded, setExpanded] = useState(false)
+  const [height, setHeight] = useState<number>()
+  const viewport = useRef<HTMLDivElement>(null)
+  const measureLink = useRef<HTMLButtonElement>(null)
+  const position = useRef(0)
+  const regionId = useId()
   const [confirmation, setConfirmation] = useState<{ kind: 'stop' | 'archive'; run: RunView } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<Notice | null>(null)
@@ -62,16 +66,50 @@ export function RunHistory({ readOnly, task, workspaceId, statistics, active, se
     } catch (error) { setError(notice(error)) }
     finally { setBusy(false) }
   }
-  const runs = task.runs.map((run, index) => {
+  const runs = (task.runs ?? []).map((run, index) => {
     const running = sessionActivity[run.sessionId]?.running ?? ['starting', 'running'].includes(run.status)
     const status = running ? (run.status === 'starting' ? 'starting' : 'running') : run.status
     return { run, number: index + 1, running, status }
   })
     .filter(({ run }) => !archivedSessionIds.includes(run.sessionId as SessionId))
     .sort((a, b) => Date.parse(b.run.startedAt) - Date.parse(a.run.startedAt) || b.number - a.number)
+  /** Measure only the initial real rows and link; extra pages never contribute to capacity.
+   */
+  useLayoutEffect(() => {
+    const node = viewport.current
+    if (!node || !expanded || hidden) return
+    const rows = [...node.querySelectorAll<HTMLElement>('[data-run-id]')].slice(0, 3)
+    const measure = () => {
+      if (!node.isConnected || node.getBoundingClientRect().width === 0 || !rows.length) return
+      const size = rows.reduce((sum, row) => sum + row.getBoundingClientRect().height, 0)
+        + (measureLink.current?.getBoundingClientRect().height ?? 0)
+      if (size > 0) setHeight(Math.ceil(size))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    for (const row of rows) observer.observe(row)
+    if (measureLink.current) observer.observe(measureLink.current)
+    return () => observer.disconnect()
+  })
+  useLayoutEffect(() => {
+    if (expanded && !hidden) viewport.current?.scrollTo({ top: position.current })
+  }, [expanded, hidden])
   if (!runs.length && !confirmation) return null
-  return <section style={{ marginTop: 24 }} aria-label={t('runHistory')}>
-    <style>{`
+  return <section hidden={hidden || !runs.length} className="aicraft-journal-group" role="group" aria-label={t('runHistory')} style={{ flex: '0 0 auto', minWidth: 0 }}>
+    <button type="button" aria-expanded={expanded} aria-controls={regionId}
+      onClick={() => {
+        if (expanded) position.current = viewport.current?.scrollTop ?? position.current
+        setExpanded(value => !value)
+      }} style={{ display: 'flex', alignItems: 'center', gap: 6, border: 0, padding: '6px 20px',
+        background: 'transparent', color: 'inherit', font: 'inherit', cursor: 'pointer' }}>
+      <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>{t('runHistory')}
+    </button>
+    <div id={regionId} ref={viewport} hidden={!expanded} className="aicraft-run-history" role="region"
+      aria-label={t('runHistory')} onScroll={(event) => {
+        if (expanded && !hidden && event.currentTarget.getBoundingClientRect().height > 0) position.current = event.currentTarget.scrollTop
+      }} style={{ height, overflowY: 'auto', overscrollBehaviorY: 'contain', scrollbarGutter: 'stable',
+        padding: '0 20px', boxSizing: 'border-box', position: 'relative' }}>
+      <style>{`
       @keyframes aicraft-run-wave {
         from { background-position: 100% 0; }
         to { background-position: 0% 0; }
@@ -86,32 +124,33 @@ export function RunHistory({ readOnly, task, workspaceId, statistics, active, se
         animation: aicraft-run-wave 2.8s linear infinite;
       }
     `}</style>
-    {runs.slice(0, visibleCount).map(({ run, number, running, status }) => <div key={run.id} data-run-id={run.id} style={{ borderTop: '1px solid var(--aicraft-border-subtle, #8090a040)', padding: '12px 0', overflowWrap: 'anywhere' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <strong><span className={running ? 'aicraft-run-wave' : undefined}>{`#${number} · ${task.steps.find(step => step.id === run.stepId)?.title ?? run.stepId} · ${t(status === 'failed' ? 'runFailed' : status)}`}</span></strong>
-        <Button variant="ghost" size="sm" title={t('openRun')} aria-label={t('openRun')} onClick={() => { void openConversation(run) }} style={{ width: 28, padding: 0, flexShrink: 0 }}>
-          <IconQueueOutlineRegular size={16} />
-        </Button>
-        <CallerConversation t={t} sessionId={run.callerSessionId} open={() => { void openConversation(run, true) }} />
-        <Button variant="ghost" size="sm" title={t('stopGenerating')} aria-label={t('stopGenerating')} disabled={readOnly || busy || !running}
-          onClick={() => { setError(null); setConfirmation({ kind: 'stop', run }) }} style={{ width: 28, padding: 0, flexShrink: 0 }}>
-          <IconStopFillRegular size={16} />
-        </Button>
-        <Button variant="ghost" size="sm" title={t('archiveChat')} aria-label={t('archiveChat')} disabled={readOnly || busy}
-          onClick={() => { setError(null); setConfirmation({ kind: 'archive', run }) }} style={{ width: 28, padding: 0, flexShrink: 0 }}>
-          <IconArchiveOutlineRegular size={16} />
-        </Button>
-      </div>
-      <p style={{ fontSize: 12 }}>{new Date(run.startedAt).toLocaleString()} · {modelLabel(run.model, t)}</p>
-      {conversationIssue?.runId === run.id && <p role="alert" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{noticeText(t, conversationIssue.message)}</p>}
-      <ExecutionStatistics t={t} key={`${workspaceId}:${task.id}:${run.sessionId}`} workspaceId={workspaceId} taskId={task.id} sessionId={run.sessionId}
-        active={active} running={running} revision={sessionActivity[run.sessionId]?.completed ?? run.finishedAt ??
-           run.startedAt} load={statistics} />
-      {run.error && <p role="alert" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{messageText(t, run.errorMessage, run.error)}</p>}
-      {run.dispatch?.phase === 'submitting' && <p role="status">{t('launchUnconfirmed')}</p>}
-    </div>)}
-    {runs.length > visibleCount && <button type="button" onClick={() => setVisibleCount(count => count + 3)}
-      style={{ border: 0, padding: '8px 0', background: 'transparent', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', font: 'inherit' }}>{t('showMoreChats')}</button>}
+      {runs.slice(0, visibleCount).map(({ run, number, running, status }) => <div key={run.id} data-run-id={run.id} style={{ padding: '6px 0', overflowWrap: 'anywhere' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <strong><span className={running ? 'aicraft-run-wave' : undefined}>{`#${number} · ${task.steps.find(step => step.id === run.stepId)?.title ?? run.stepId} · ${t(status === 'failed' ? 'runFailed' : status)}`}</span></strong>
+          <Button variant="ghost" size="sm" title={t('openRun')} aria-label={t('openRun')} onClick={() => { void openConversation(run) }} style={{ width: 28, padding: 0, flexShrink: 0 }}>
+            <IconQueueOutlineRegular size={16} />
+          </Button>
+          <CallerConversation t={t} sessionId={run.callerSessionId} open={() => { void openConversation(run, true) }} />
+          <Button variant="ghost" size="sm" title={t('stopGenerating')} aria-label={t('stopGenerating')} disabled={readOnly || busy || !running}
+            onClick={() => { setError(null); setConfirmation({ kind: 'stop', run }) }} style={{ width: 28, padding: 0, flexShrink: 0 }}>
+            <IconStopFillRegular size={16} />
+          </Button>
+          <Button variant="ghost" size="sm" title={t('archiveChat')} aria-label={t('archiveChat')} disabled={readOnly || busy}
+            onClick={() => { setError(null); setConfirmation({ kind: 'archive', run }) }} style={{ width: 28, padding: 0, flexShrink: 0 }}>
+            <IconArchiveOutlineRegular size={16} />
+          </Button>
+        </div>
+        <p style={{ fontSize: 12, margin: '4px 0 0' }}>{new Date(run.startedAt).toLocaleString()} · {modelLabel(run.model, t)}</p>
+        {conversationIssue?.runId === run.id && <p role="alert" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{noticeText(t, conversationIssue.message)}</p>}
+        {run.error && <p role="alert" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{messageText(t, run.errorMessage, run.error)}</p>}
+        {run.dispatch?.phase === 'submitting' && <p role="status">{t('launchUnconfirmed')}</p>}
+      </div>)}
+      {runs.length > visibleCount && <button type="button" onClick={() => setVisibleCount(count => count + 3)}
+        style={{ width: '100%', textAlign: 'left', border: 0, padding: '8px 0', background: 'transparent', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', font: 'inherit' }}>{t('showMoreChats')}</button>}
+      {runs.length > 3 && <button ref={measureLink} type="button" tabIndex={-1} aria-hidden="true"
+        style={{ position: 'absolute', top: 0, left: 20, width: 'calc(100% - 40px)', visibility: 'hidden', pointerEvents: 'none', border: 0, padding: '8px 0',
+          font: 'inherit', textAlign: 'left' }}>{t('showMoreChats')}</button>}
+    </div>
     {confirmation && <Modal className="aicraft-text-surface" open onClose={() => { if (!busy) setConfirmation(null) }} title={t(confirmation.kind === 'stop' ? 'stopGenerating' : 'archiveChat')} closeLabel={t('close')}
       description={t(confirmation.kind === 'stop' ? 'stopPrompt' : 'archivePrompt')}
       footer={<><Button variant="ghost" disabled={busy} onClick={() => setConfirmation(null)}>{t('cancel')}</Button>

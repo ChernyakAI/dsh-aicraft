@@ -29,6 +29,7 @@ export interface ExecutionAdmission {
  * Carry the prepared run, assigned content and native admission to registration and dispatch.
  */
 export interface PreparedRun {
+    originalModel: RunModel;
     run: RunView;
     sessionTitle: string;
     admission: ExecutionAdmission;

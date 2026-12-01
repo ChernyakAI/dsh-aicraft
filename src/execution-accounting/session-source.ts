@@ -5,16 +5,16 @@
 import { ownMessage, withUiMessage } from '../ui-message.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { interruptedTurnClosers, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { interruptedTurnClosers, SessionLogOffset, type Session } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session/types'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import type { BigIntStats } from 'node:fs'
 import { isAbsolute, join, normalize, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { diagnosticOperation } from '../dsh-integration/diagnostics.ts'
-import { accountingSchema, record, type AccountingState } from './accounting.ts'
+import { diagnosticContext, diagnosticEvent, diagnosticFailure, diagnosticOperation } from '../dsh-integration/diagnostics.ts'
+import { accountingSchema, costSchema, record, type AccountingState, type CostState } from './accounting.ts'
 
-export interface StatisticsPacket { state: AccountingState; stats: Record<string, unknown>; catalog: unknown; live: boolean }
+export interface StatisticsPacket { state: AccountingState; cost?: CostState; catalog: unknown; live: boolean }
 interface Stamp { owner: object | symbol; revision: string | number; key: string }
 export interface CachedPacket { stamp: Stamp; packet: StatisticsPacket }
 interface Backend {
@@ -160,13 +160,37 @@ export class SessionSource {
     return selected
   }
 
-  private packet(values: unknown, live: boolean): StatisticsPacket | null {
-    const value = record(values), parsed = accountingSchema.safeParse(value.aicraftAccounting)
-    return parsed.success ? { state: parsed.data, stats: record(value.sessionStats), catalog: value.subagentCatalog, live } : null
+  /**
+   * START_METHOD_SessionSource.packet
+   * Read detached values synchronously from one Session cut; only the money boundary can fail independently.
+   */
+  private packet(session: Session, live: boolean, includeCost: () => boolean): StatisticsPacket | null {
+    const base = this.ctx.sessionProjections.snapshot(session, ['aicraftAccounting', 'subagentCatalog'])
+    const value = record(base.values), parsed = accountingSchema.safeParse(value.aicraftAccounting)
+    if (!parsed.success) return null
+    let cost: CostState | undefined
+    if (includeCost()) {
+      try {
+        const money = this.ctx.sessionProjections.snapshot(session, ['aicraftCost'])
+        if (money.asOfSeq !== base.asOfSeq) throw new SourceChanged()
+        cost = costSchema.parse(money.values.aicraftCost)
+      } catch (error) {
+        if (error instanceof SourceChanged) throw error
+        // Preserve the failed money boundary under its reading operation without losing the base snapshot.
+        diagnosticContext({ sessionId: session.id }, () => diagnosticEvent('accounting.cost.failed',
+          { error: diagnosticFailure(error) }, { path: 'src/execution-accounting/session-source.ts', method: 'SessionSource.packet' }))
+      }
+    }
+    if (base.asOfSeq !== session.seq - 1) throw new SourceChanged()
+    return structuredClone({ state: parsed.data, ...(cost && { cost }), catalog: value.subagentCatalog, live })
   }
+  // END_METHOD_SessionSource.packet
 
-  /** Prepare and fold from zero; persistent DSH checkpoints cannot identify a replaced physical file. */
-  private async direct(cwd: string, id: SessionId, selected: Selection, signal: AbortSignal): Promise<StatisticsPacket | null> {
+  /**
+   * Prepare a file revision and read selected folds without persistent checkpoints.
+   */
+  private async direct(cwd: string, id: SessionId, selected: Selection, signal: AbortSignal, includeCost: () => boolean)
+    : Promise<StatisticsPacket | null> {
     return diagnosticOperation({ path: 'src/execution-accounting/session-source.ts' }, { sessionId: id }, async () => {
       const raw = record(await selected.backend!.readStoredLog(selected.path!, id, signal))
       this.check(id, selected, signal)
@@ -185,14 +209,16 @@ export class SessionSource {
       const balanced = [...events as SessionEvent[], ...interruptedTurnClosers(events as SessionEvent[])]
       const prepared = this.ctx.get('sessions')!.prepare(id, { meta: structuredClone(meta) as unknown as SessionHeader,
         seed: balanced, inheritedEventCount: SessionLogOffset(boundary as number), eventState: 'shared-frozen' })
-      const snapshot = this.ctx.sessionProjections.hydrate(prepared, {}, balanced, SessionLogOffset(0))
+      const packet = this.packet(prepared, false, includeCost)
       this.check(id, selected, signal)
-      return this.packet(snapshot.values, false)
+      return packet
     })
   }
 
-  /** Read or validate a compact packet with one shared retry budget for source and physical changes. */
-  async read(cwd: string, value: string, signal: AbortSignal, cached?: CachedPacket)
+  /**
+   * Read or validate a compact packet with one shared retry budget for source and physical changes.
+   */
+  async read(cwd: string, value: string, signal: AbortSignal, cached?: CachedPacket, includeCost: () => boolean = () => false)
     : Promise<{ packet: StatisticsPacket | null; stamp?: Stamp }> {
     const id = brandString<SessionId>(value)
     cwd = normalize(cwd)
@@ -204,11 +230,16 @@ export class SessionSource {
         let packet: StatisticsPacket | null
         let stamp = selected.stamp
         if (sameStamp(stamp, cached?.stamp)) packet = cached!.packet
-        else if (selected.mode === 'direct') packet = await this.direct(cwd, id, selected, signal)
+        else if (selected.mode === 'direct') packet = await this.direct(cwd, id, selected, signal, includeCost)
         else {
-          using observation = await this.ctx.sessionQuery.observeSession(id, { signal })
+          using observation = await this.ctx.sessionQuery.observeSession(id, { signal, projectionMode: 'none' })
           this.check(id, selected, signal)
-          packet = this.packet(observation.projections?.values, observation.source === 'live')
+          packet = await this.ctx.sessionQuery.inspectSession(id, (session) => {
+            signal.throwIfAborted()
+            if (session.header !== observation.header
+              || (observation.source === 'live' && session.seq - 1 !== observation.cursor)) throw new SourceChanged()
+            return this.packet(session, observation.source === 'live', includeCost)
+          }, signal)
           const current = this.live(id)
           stamp = observation.source === 'live' && current && current.seq === observation.cursor + 1
             ? { owner: current, revision: current.seq, key: JSON.stringify(['live', cwd, id]) }

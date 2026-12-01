@@ -23,7 +23,7 @@ export interface StepView extends StepData {
  */
 export interface TaskView extends Omit<TaskData, 'steps'> {
   steps: StepView[]
-  runs: RunView[]
+  runs: RunView[] | null
 }
 
 /**
@@ -40,6 +40,7 @@ export interface AgentHelp {
  */
 export interface TaskSnapshot {
   kind: 'empty' | 'task' | 'ambiguous' | 'invalid'
+  ambiguous: boolean
   tasks: TaskView[]
   allTasks: TaskView[]
   issues: string[]

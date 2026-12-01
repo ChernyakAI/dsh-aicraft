@@ -53,6 +53,7 @@ export interface RunDispatch {
   phase: 'registered' | 'submitting' | 'accepted' | 'rejected'
   messageId: string | null
   reason: string | null
+  reasonCode?: Exclude<OperationProblem['code'], 'outcome-unknown'>
   reasonMessage?: UiMessage
 }
 

@@ -3,7 +3,7 @@
  * DESCRIPTION: Route shared panel and agent operations to domain owners
  */
 import { ownMessage, withUiMessage, messageOf } from '../ui-message.ts'
-import { diagnosticContext, diagnosticEvent, diagnosticOperation } from './diagnostics.ts'
+import { diagnosticAccepted, diagnosticContext, diagnosticEvent, diagnosticOperation } from './diagnostics.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import { resolve } from 'node:path'
@@ -22,6 +22,8 @@ import type { } from '@deepseek-ai/dsh-session-title'
 import type { } from '@deepseek-ai/dsh-subprocess'
 import { Remote,RemoteError,TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { } from '@deepseek-ai/dsh-workspace'
+import { tariffStatus } from '../execution-accounting/pricing.ts'
+import type { TariffStatus } from '../types.ts'
 import { StatisticsController } from '../execution-accounting/statistics.ts'
 import { saveProcess } from '../project-settings/processes.ts'
 import { hasAicraftProject,prepareProject } from '../project-settings/project.ts'
@@ -42,10 +44,16 @@ import { listMaterials,readMaterial,saveMaterial } from '../work-materials/mater
 import type { Config } from './config.ts'
 import { resolveProject,workspaceForAgent } from './project-context.ts'
 import { readProject,readTaskView } from './project-view.ts'
-import { readTaskSnapshot } from '../task-management/queries.ts'
+import { readTaskSnapshot, taskSnapshotRefusal } from '../task-management/queries.ts'
 import type { AgentHelp, DiagnosticContext } from './types.ts'
 import { ProjectWatch } from './project-watch.ts'
 import { presentationErrors } from './presentation-errors.ts'
+import { McpProfile, unavailableEdtPresetProfile } from './mcp-profile.ts'
+import { EdtMcpAccess, mountEdtMcpGroup } from './edt-mcp-group.ts'
+import { readEdtMcpSkills } from './edt-mcp-skills.ts'
+import { actionIdSchema, noPackagedSkills } from './mcp-profile-data.ts'
+import { once } from 'node:events'
+import type { BundledEdtMcpSkill, McpPanelSnapshot, McpProfileAction, McpProfileView, PackagedSkillAvailability } from './mcp-profile-data.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -59,6 +67,10 @@ declare module '@deepseek-ai/cordis' {
 export class AicraftService extends TypertRemoteService {
   /** Project identity and filesystem operations are provided by DSH. */
   static inject: string[] = ['workspaceRegistry', 'fs', 'subprocess', 'agents', 'agentPresets', 'sessionQuery', 'sessionTitle', 'llm', 'sessionProjections']
+  private mcpProfile: McpProfile | undefined
+  private skillProfileReady: Promise<void> | undefined
+  private readonly skillAvailabilityObservers = new Set<() => void>()
+  private readonly mcpAccess = new EdtMcpAccess()
   private readonly runs: RunController
   private readonly statisticsController: StatisticsController
   private readonly projectWatch: ProjectWatch
@@ -70,14 +82,181 @@ export class AicraftService extends TypertRemoteService {
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'aicraft')
     this.statisticsController = new StatisticsController(ctx,config.lockWaitMs)
+    this.applyCostPreference(config.calculateDeepSeekCost.get())
     this.runs = new RunController(ctx, config, agent => this.statisticsController.track(agent), (model, signal) =>
-      resolveModel(ctx, model, signal), ref => this.callers.get(ref))
+      resolveModel(ctx, model, signal), ref => this.callers.get(ref), () => this.isEdtPresetAllowed(),
+    (signal, dispatch) => {
+      const profile = this.mcpProfile
+      if (!profile) throw unavailableEdtPresetProfile()
+      return profile.fenceLaunch(signal, (allowed, verify) => dispatch(allowed, verify, () => this.mcpProfile === profile))
+    }, () => this.mcpProfile)
     this.projectWatch = new ProjectWatch(ctx, config)
+    ctx.inject(['profileContext', 'mcpManager', 'credentials', 'tools', 'systemPrompt'], (owner) => {
+      const ready = Promise.withResolvers<void>()
+      this.skillProfileReady = ready.promise
+      owner.effect(async function* (this: AicraftService) {
+        try {
+          const group = await mountEdtMcpGroup(owner, this.mcpAccess)
+          const changed = () => { for (const notify of this.skillAvailabilityObservers) notify() }
+          const profile = new McpProfile(owner, group.manager, group.ambient, this.mcpAccess, changed)
+          this.mcpProfile = profile
+          yield async () => {
+            if (this.mcpProfile === profile) {
+              this.mcpProfile = undefined
+              changed()
+            }
+            try { await profile.dispose() }
+            finally { await group.dispose() }
+          }
+          await profile.start()
+        } finally {
+          ready.resolve()
+        }
+      }.bind(this), 'aicraft: profile MCP connections')
+    })
+    this.installMcpAgentAccess(ctx)
   }
 
   /** Publish operations only after the owned accounting registration is ready.
    */
   protected async [Service.init](): Promise<void> { await this.statisticsController.ready }
+
+  /** Attach once per native agent after preset setup, before queued work can start.
+   */
+  private installMcpAgentAccess(ctx: Context): void {
+    ctx.effect(() => {
+      const attached = new Map<Agent, () => void>()
+      const disposed = new WeakSet<Agent>()
+      let closed = false
+      /** Await the first confirmed profile without reviving a disposed agent.*/
+      const attach = async (agent: Agent) => {
+        await this.waitForSkillProfile()
+        if (closed || disposed.has(agent) || attached.has(agent)) return
+        const preset = ctx.agentPresets.composedPreset(agent.ctx)
+        if (preset !== 'standard' && preset !== 'aicraft-edt-mcp') return
+        attached.set(agent, this.mcpAccess.attach(agent.ctx))
+      }
+      const created = ctx.on('agent/created', async ({ agent }) => { await attach(agent) })
+      const removed = ctx.on('agent/disposed', ({ agent }) => {
+        disposed.add(agent)
+        attached.get(agent)?.()
+        attached.delete(agent)
+      })
+      // Subscribe before inspecting already live instances so creation cannot fall between them.
+      void Promise.all(ctx.agents.list().map(attach)).catch((error) => {
+        ctx.logger.warn(`AICraft could not attach MCP access to existing agents: ${String(error)}`)
+      })
+      return () => {
+        closed = true
+        created()
+        removed()
+        for (const detach of attached.values()) detach()
+        attached.clear()
+      }
+    }, 'aicraft: chat MCP access')
+  }
+
+  /** Wait for the current profile's first read before preparing a chat.*/
+  async waitForSkillProfile(): Promise<void> {
+    let ready: Promise<void> | undefined
+    do {
+      ready = this.skillProfileReady
+      await ready
+    } while (ready !== this.skillProfileReady)
+  }
+
+  /** Read the confirmed selection synchronously at a native turn boundary.*/
+  packagedSkillAvailability(): PackagedSkillAvailability { return this.mcpProfile?.skillAvailability() ?? noPackagedSkills }
+
+  /** Invalidate cached skill discovery after the confirmed selection changes.*/
+  observeSkillAvailability(notify: () => void): () => void {
+    this.skillAvailabilityObservers.add(notify)
+    return () => { this.skillAvailabilityObservers.delete(notify) }
+  }
+
+  /** Read confirmed launch permission from the same profile that owns the registered group.*/
+  private async isEdtPresetAllowed(): Promise<boolean | null> {
+    const profile = this.mcpProfile
+    const view = await profile?.read()
+    return profile === this.mcpProfile ? view?.edtPresetAllowed ?? null : null
+  }
+
+  /**
+   * START_METHOD_readMcpProfile
+   * Read the active DSH profile and optionally reconcile one of its actions.
+   */
+  @Remote
+  async readMcpProfile(actionId?: string): Promise<McpProfileView> {
+    const id = actionIdSchema.safeParse(actionId).data
+    return diagnosticOperation({ path: 'src/dsh-integration/service.ts', method: 'readMcpProfile' }, {}, async () => {
+      diagnosticAccepted({ actionId: id })
+      const result: McpProfileView = await (this.mcpProfile?.read(id) ?? {
+        revision: '', mode: false, presetEnabled: false, edtPresetAllowed: null, connections: [], disableNames: [], outcome: 'unavailable', reason: 'profile',
+      })
+      const actionResult = id ? result.actionResult ?? { id, outcome: 'unknown' as const } : undefined
+      diagnosticEvent('operation.result', {
+        outcome: result.outcome, reason: result.reason, actionId: id, actionOutcome: actionResult?.outcome,
+      })
+      return { ...result, actionResult }
+    }, result => result.outcome === 'unavailable' ? 'operation.failed' : 'operation.completed')
+  }
+
+  // END_METHOD_readMcpProfile
+
+  /**
+   * START_METHOD_readEdtMcpSkills
+   * Report the packaged skill catalog regardless of the current permission.
+   */
+  @Remote
+  async readEdtMcpSkills(): Promise<BundledEdtMcpSkill[]> {
+    return diagnosticOperation({ path: 'src/dsh-integration/service.ts', method: 'readEdtMcpSkills' }, {}, () => readEdtMcpSkills())
+  }
+  // END_METHOD_readEdtMcpSkills
+
+  /**
+   * START_METHOD_changeMcpProfile
+   * Apply one revision-fenced profile setting.
+   */
+  @Remote
+  async changeMcpProfile(action: McpProfileAction): Promise<McpProfileView> {
+    return diagnosticOperation({ path: 'src/dsh-integration/service.ts', method: 'changeMcpProfile' }, {}, async () => {
+      const id = actionIdSchema.safeParse(action.id).data
+      const result: McpProfileView = await (this.mcpProfile?.change(action) ?? {
+        revision: '', mode: false, presetEnabled: false, edtPresetAllowed: null, connections: [], disableNames: [], outcome: 'unavailable', reason: 'profile',
+        delivery: id ? { id, status: 'refused', reason: 'profile' } : undefined,
+        actionResult: id ? { id, outcome: 'unknown' } : undefined,
+      })
+      const { actionResult, delivery } = result
+      diagnosticEvent('operation.result', {
+        actionId: actionResult?.id, outcome: actionResult?.outcome, reason: actionResult?.reason,
+        deliveryStatus: delivery?.status, deliveryReason: delivery?.status === 'refused' ? delivery.reason : undefined,
+      })
+      return result
+    }, (result) => {
+      if (result.delivery?.status === 'refused') return 'operation.rejected'
+      const actionResult = result.actionResult
+      if (actionResult?.outcome === 'confirmed') return 'operation.completed'
+      if (actionResult?.outcome === 'rejected' && actionResult.reason !== 'operation' && actionResult.reason !== 'credentials') {
+        return 'operation.rejected'
+      }
+      return 'operation.failed'
+    })
+  }
+
+  // END_METHOD_changeMcpProfile
+
+  /** Stream the current profile's display snapshot without accepting a project or profile path.
+   */
+  @Remote({ mode: 'stream' })
+  async *mcpPanelChanges(signal: AbortSignal): AsyncIterable<McpPanelSnapshot> {
+    if (signal.aborted) return
+    if (this.mcpProfile) {
+      yield* this.mcpProfile.follow(signal)
+    } else {
+      yield { state: 'unavailable' }
+      if (!signal.aborted) await once(signal, 'abort')
+    }
+  }
 
   /**
    * START_METHOD_AicraftService.changes
@@ -145,11 +324,32 @@ export class AicraftService extends TypertRemoteService {
     workspaceId: string,
     taskId: string,
     sessionId: string | null,
+    includeCost: boolean | undefined,
     signal: AbortSignal,
   ): Promise<ExecutionStatistics> {
-    return this.statisticsController.read(this.projectPath(workspaceId), taskId, sessionId, signal)
+    return this.statisticsController.read(this.projectPath(workspaceId), taskId, sessionId, signal, includeCost)
   }
   // END_METHOD_AicraftService.statistics
+
+  /** Apply the confirmed choice published by the configuration owner.*/
+  applyCostPreference(enabled: boolean): void {
+    void this.statisticsController.setCostEnabled(enabled).catch(error =>
+      this.ctx.get('logger')?.warn(`AICraft cost projection could not be updated: ${String(error)}`))
+  }
+
+  /**
+   * START_METHOD_AicraftService.costStatus
+   * Read the current tariff for this profile using the server clock.
+   */
+  @Remote
+  @presentationErrors
+  costStatus(signal: AbortSignal): Promise<TariffStatus> {
+    return diagnosticOperation({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.costStatus' }, {}, async () => {
+      signal.throwIfAborted()
+      return tariffStatus(Date.now(), this.statisticsController.costChoice)
+    })
+  }
+  // END_METHOD_AicraftService.costStatus
 
   private projectPath(workspaceId: string): string { return resolveProject(this.ctx, workspaceId) }
 
@@ -215,15 +415,11 @@ export class AicraftService extends TypertRemoteService {
   /**
    * Select only a fully read, unambiguous open task without history or material projections.
    */
-  private async openTaskForAgent(context: CallContext, signal: AbortSignal, allowEmpty = false) {
-    const snapshot = await readTaskSnapshot(this.ctx.fs, context.projectRoot, signal, false)
-    if (snapshot.issues.length) {
-      const issue = ['access-denied', 'dependency-unavailable', 'state-conflict']
-        .flatMap(code => snapshot.issues.filter(issue => issue.code === code))[0]!
-      throw new OperationRefusal(issue.code, snapshot.issues.map(issue => issue.message).join('; '),
-        { cause: new AggregateError(snapshot.issues.map(issue => issue.cause), issue.message) })
-    }
-    if (snapshot.kind === 'ambiguous' || snapshot.kind === 'invalid') throw withUiMessage(new OperationRefusal('state-conflict', 'The open task is ambiguous or invalid'), ownMessage({ key: 'reasonTheOpenTaskIsAmbiguousOrInvalid' }))
+  private async openTaskForAgent(context: CallContext, signal: AbortSignal,
+    { allowEmpty = false, legacyTitles = 'always' }: { allowEmpty?: boolean; legacyTitles?: 'always' | 'on-conflict' } = {}) {
+    const snapshot = await readTaskSnapshot(this.ctx.fs, context.projectRoot, signal, false, legacyTitles)
+    const refusal = taskSnapshotRefusal(snapshot)
+    if (refusal) throw refusal
     const task = snapshot.tasks[0]
     if (!task && !allowEmpty) throw withUiMessage(new OperationRefusal('not-found', 'No task is open in the calling project'), ownMessage({ key: 'reasonNoTaskIsOpenInTheCallingProject' }))
     return task
@@ -234,7 +430,7 @@ export class AicraftService extends TypertRemoteService {
    */
   stepForAgent(context: CallContext, signal: AbortSignal): Promise<OperationResult<string | null>> {
     return this.forCall(context, () => readResult(context, async () =>
-      (await this.openTaskForAgent(context, signal))!.steps.find(step => step.status === 'current')?.id ?? null))
+      (await this.openTaskForAgent(context, signal, { legacyTitles: 'on-conflict' }))!.steps.find(step => step.status === 'current')?.id ?? null))
   }
 
   /**
@@ -302,7 +498,7 @@ export class AicraftService extends TypertRemoteService {
     steps: { id: string; description: string; status: StepData['status'] }[]
   }>> {
     return this.forCall(context, () => readResult(context, async () => {
-      const task = await this.openTaskForAgent(context, signal, true)
+      const task = await this.openTaskForAgent(context, signal, { allowEmpty: true })
       return { openTaskId: task?.id ?? null, steps: task?.steps.map(step => ({
         id: step.id, description: step.description ?? `Execute the assignment for stage '${step.id}' using role '${step.role}'.`,
         status: step.status,
@@ -361,8 +557,8 @@ export class AicraftService extends TypertRemoteService {
     return diagnosticOperation({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.material' }, { workspaceId: workspaceId }, async () => {
       const cwd = this.projectPath(workspaceId)
       const document = await readMaterial(this.ctx.fs, cwd, path, signal)
-      const snapshot = await readTaskView(this.ctx.fs, cwd, signal)
-      return { ...document, readOnly: snapshot.kind === 'ambiguous' }
+      const snapshot = await readTaskSnapshot(this.ctx.fs, cwd, signal, false)
+      return { ...document, readOnly: snapshot.openTasks.length > 1 }
 
     })
   }

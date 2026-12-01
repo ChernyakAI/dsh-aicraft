@@ -9,12 +9,12 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types';
  * Visibility reports belong only to the currently mounted main conversation.
  */
 export declare function mountPanelNavigation(sidebar: Pick<ISidebarRight, 'mounted' | 'openTab'>): {
-    /** Explicit opening resumes restoration after a manual hide. @backlink INTEGRATION-1 */
+    /** Explicit opening resumes restoration after a manual hide.*/
     open(): void;
-    /** Ignore outgoing containers and distinguish a native open from an arriving visible tab. @backlink INTEGRATION-1 */
+    /** Ignore outgoing containers and distinguish a native open from an arriving visible tab.*/
     visibility(session: SessionId | undefined, visible: boolean, opened?: boolean): void;
-    /** An explicit tab close cancels a reveal even before its first render. @backlink INTEGRATION-1 */
+    /** An explicit tab close cancels a reveal even before its first render.*/
     close(session: SessionId): void;
-    /** Release the connection's observation and deferred work. @backlink DEC-9 */
+    /** Release the connection's observation and deferred work.*/
     dispose(): void;
 };

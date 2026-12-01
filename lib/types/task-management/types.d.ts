@@ -4,7 +4,7 @@
  */
 import type { UiMessage } from '../ui-message.ts';
 /** Shared explanation for a merged branch with more than one open task. */
-export declare const AMBIGUOUS_TASKS_MESSAGE = "Only one open task is allowed per branch. Currently:";
+export declare const AMBIGUOUS_TASKS_MESSAGE = "Only one open task is allowed per project. Currently:";
 /**
  * Developer-supplied task requirements.
  */
@@ -28,13 +28,14 @@ export interface StepData {
 }
 /**
  * Task data before executor and material projections.
+ * An open task whose process is unavailable retains its state and has no projected process steps.
  */
 export interface TaskData {
     id: string;
     title: string;
     status: 'open' | 'completed' | 'cancelled';
     updatedAt: string | null;
-    processName: string;
+    processName: string | null;
     createdBranch: string | null;
     currentStep: string | null;
     steps: StepData[];
@@ -46,6 +47,7 @@ export interface TaskDataSnapshot {
     kind: 'empty' | 'task' | 'ambiguous' | 'invalid';
     tasks: TaskData[];
     allTasks: TaskData[];
+    openTasks: TaskData[];
     issues: TaskReadIssue[];
 }
 /**
@@ -54,7 +56,7 @@ export interface TaskDataSnapshot {
 export interface TaskReadIssue {
     code: 'state-conflict' | 'dependency-unavailable' | 'access-denied';
     message: string;
-    uiMessage?: UiMessage;
+    uiMessage: UiMessage;
     cause?: unknown;
 }
 /**

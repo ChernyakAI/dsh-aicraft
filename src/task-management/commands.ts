@@ -157,7 +157,7 @@ export async function updateTask(
       if (operation === 'reopen') {
         if (before.task.kind !== 'empty') throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'Finish the open task before reopening another task; refresh if the project is invalid or ambiguous'), ownMessage({ key: 'reasonFinishTheOpenTaskBeforeReopeningAnotherTaskRefreshIfTheProject' })))
         if (!before.task.allTasks.some(task => task.id === taskId && task.status !== 'open')) throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'The closed task was not found'), ownMessage({ key: 'reasonTheClosedTaskWasNotFound' })))
-        if (await hasActiveRun(before.task.allTasks.flatMap(task => task.runs), isActive)) throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'Wait for the active executor to finish before reopening a task'), ownMessage({ key: 'reasonWaitForTheActiveExecutorToFinishBeforeReopeningATask' })))
+        if (await hasActiveRun(before.task.allTasks.flatMap(task => task.runs ?? []), isActive)) throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'Wait for the active executor to finish before reopening a task'), ownMessage({ key: 'reasonWaitForTheActiveExecutorToFinishBeforeReopeningATask' })))
       } else if (before.task.kind !== 'task' || before.task.tasks[0]?.id !== taskId) throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'The current task changed or is ambiguous; refresh the project'), ownMessage({ key: 'reasonTheCurrentTaskChangedOrIsAmbiguousRefreshTheProject' })))
       const target = await targetFor(fs, cwd, `.aicraft/tasks/${taskId}/state.json`, signal)
       const info = await fs.stat(target, signal)
@@ -181,10 +181,9 @@ export async function updateTask(
         if (selected.status === 'cancelled' && ['goto', 'return'].includes(operation)) throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'Cancelled steps cannot be selected'), ownMessage({ key: 'reasonCancelledStepsCannotBeSelected' })))
         if (operation === 'return') {
           if (fromStepId !== current || state.stepStates.find(step => step.id === fromStepId)?.status !== 'current') throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'Only the current running step can return to an earlier step'), ownMessage({ key: 'reasonOnlyTheCurrentRunningStepCanReturnToAnEarlierStep' })))
-          const steps = before.task.tasks[0]!.steps
-          const fromIndex = steps.findIndex(step => step.id === fromStepId)
-          const excluded = (index: number) => index < 0 || steps[index]!.status === 'cancelled'
-          if (excluded(fromIndex) || excluded(targetIndex) || targetIndex >= fromIndex) throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'Return requires an earlier step that is not cancelled'), ownMessage({ key: 'reasonReturnRequiresAnEarlierStepThatIsNotCancelled' })))
+          // Both positions come from the same reread, like the statuses checked by ID above.
+          const fromIndex = state.process.steps.findIndex(step => step.id === fromStepId)
+          if (targetIndex >= fromIndex) throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'Return requires an earlier step that is not cancelled'), ownMessage({ key: 'reasonReturnRequiresAnEarlierStepThatIsNotCancelled' })))
         }
         if (operation === 'goto') {
           for (const step of state.stepStates) if (step.status === 'current') step.status = 'pending'

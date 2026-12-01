@@ -4,13 +4,13 @@
  */
 import { validate } from '../validation.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
-import { diagnosticAccepted, diagnosticOperation, diagnosticPublication, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
+import { diagnosticAccepted, diagnosticOperation, diagnosticPublication } from '../dsh-integration/diagnostics.ts'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { join } from 'node:path'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import { z } from 'zod'
 import { targetFor } from '../work-materials/artifact-files.ts'
-import { readTaskSnapshot } from '../task-management/queries.ts'
+import { assertProjectWritable } from '../task-management/queries.ts'
 import { runSchema } from './schemas.ts'
 import type { RunView } from './types.ts'
 import type { RunStore } from './ports.ts'
@@ -72,8 +72,10 @@ export function createRunStore(fs: FileSystem, waitMs: number): RunStore {
               if (runs.some(item => item.attemptId === run.attemptId)) throw withUiMessage(new Error('The original attempt is already registered'), ownMessage({ key: 'reasonTheOriginalAttemptIsAlreadyRegistered' }))
               runs.push(run)
             }
-            const snapshot = await readTaskSnapshot(fs, context.projectRoot, new AbortController().signal, false)
-            if (snapshot.kind === 'ambiguous') throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'Run history cannot be changed while multiple tasks are open'), ownMessage({ key: 'reasonRunHistoryCannotBeChangedWhileMultipleTasksAreOpen' })))
+            await assertProjectWritable(fs, context.projectRoot, new AbortController().signal, {
+              code: 'state-conflict', message: 'Run history cannot be changed while multiple tasks are open',
+              uiMessage: ownMessage({ key: 'reasonRunHistoryCannotBeChangedWhileMultipleTasksAreOpen' }),
+            })
             // Retain a known native receipt even when the original preparation signal was cancelled.
             diagnosticAccepted({ runId: run.id, taskId, sessionId: run.sessionId })
             const text = JSON.stringify(runs, null, 2) + '\n'

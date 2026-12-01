@@ -17,7 +17,11 @@ export const processDraftSchema = z.object({
     description: z.string().refine(text => text.trim().length > 0, { params: { uiMessage: { key: 'descriptionRequired' } } }).optional(),
     role: z.string().regex(/^[a-z][a-z0-9-]*$/),
     model: modelAssignmentSchema.nullable().optional().transform(model => model ?? defaultStepModel()),
-  }).passthrough()),
+  }).passthrough().transform((step) => {
+    // Removed assignments must not survive as additional route metadata.
+    delete step.agentPreset
+    return step
+  })),
 }).passthrough().superRefine((process, ctx) => {
   const ids = process.steps.map(step => step.id)
   if (new Set(ids).size !== ids.length) ctx.addIssue({ code: 'custom', message: 'Process step IDs must be unique' , params: { uiMessage: { key: 'constraintProcessStepIDsMustBeUnique' } } })

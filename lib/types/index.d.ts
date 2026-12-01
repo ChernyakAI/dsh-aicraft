@@ -7,6 +7,11 @@ import type { Config } from './dsh-integration/config.ts';
 export { Config } from './dsh-integration/config.ts';
 export { AicraftService } from './dsh-integration/service.ts';
 export type { CreateTaskRequest, TaskCreationConfirmation, TaskCreationCheck, ProcessView, ProjectView, StepView, TaskSnapshot, TaskView } from './types.ts';
+declare module '@deepseek-ai/cordis' {
+    interface Events {
+        'loader/volatile-update'(paths: readonly (readonly string[])[]): void;
+    }
+}
 /** Stable AICraft server plugin name. */
 export declare const name: string;
 /**

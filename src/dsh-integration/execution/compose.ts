@@ -12,14 +12,16 @@ import { inputPrompt } from '../../step-execution/prompts.ts'
 import { startRun } from '../../step-execution/application/start-run.ts'
 import { observeRun, OperationRefusal, OperationUncertainty } from '../../step-execution/application/observe-run.ts'
 import type { CallContext, CallerRef, MessageRef, OperationResult, RunModel, RunObservation, RunView } from '../../step-execution/types.ts'
-import { readTaskSnapshot, readTaskState } from '../../task-management/queries.ts'
+import { readLaunchStage, readTaskSnapshot, readTaskState, readTaskStates } from '../../task-management/queries.ts'
 import { currentStepOf } from '../../task-management/state.ts'
 import { readMaterial, targetFor } from '../../work-materials/materials.ts'
-import { diagnosticOperation, diagnosticPublication } from '../diagnostics.ts'
+import { diagnosticEvent, diagnosticOperation, diagnosticPublication } from '../diagnostics.ts'
 import { NativeExecutionRuntime } from './runtime.ts'
 import { NativeWorkObservation } from './activity.ts'
 import { NativeConversations } from './conversations.ts'
 import { NativeSessionReader } from './session-reader.ts'
+import { sameModel } from '../../step-execution/domain/run-state.ts'
+import type { LaunchProfileFence } from '../mcp-profile.ts'
 
 /**
  * Connect shared launch and observation operations to their project and native owners.
@@ -32,11 +34,14 @@ export class ExecutionApplication {
   constructor(private readonly ctx: Context, private readonly config: ProjectConfig,
     track: ((agent: Agent) => Promise<void>) | undefined, private readonly resolveModel: (model: RunModel,
       signal: AbortSignal) => Promise<RunModel>,
-    caller: (ref: CallerRef) => Agent | undefined) {
+    caller: (ref: CallerRef) => Agent | undefined,
+    isEdtPresetAllowed?: () => Promise<boolean | null>, fenceEdtLaunch?: LaunchProfileFence, profileOwner?: () => unknown) {
     this.store = createRunStore(ctx.fs, config.lockWaitMs)
     this.work = new NativeWorkObservation(ctx, caller)
     this.reader = new NativeConversations(new NativeSessionReader(ctx), this.work)
-    this.runtime = new NativeExecutionRuntime(ctx, track, caller, this.work, (context, run) => this.settle(context, run))
+    this.runtime = new NativeExecutionRuntime(ctx, track, caller, this.work, (context, run) => this.settle(context, run),
+      (context, run, signal) => readLaunchStage(this.ctx.fs, context.projectRoot, run.taskId!, run.stepId, signal),
+      resolveModel, isEdtPresetAllowed, fenceEdtLaunch, profileOwner)
   }
 
   /**
@@ -48,6 +53,7 @@ export class ExecutionApplication {
       const call = context ?? { workspaceId: '', projectRoot: cwd ?? '', source: 'panel', callId: 'activity', callerSessionId: null,
         callerRef: null, permissions: { mode: 'workspace-write', workspaceRoot: cwd ?? '' } } as CallContext
       const observed = await this.work.read(call, run, new AbortController().signal, true)
+      diagnosticEvent('work.observed', { callId: call.callId, scope: 'run', ...structuredClone(observed) })
       if (observed.selected.state === 'active' || observed.others.state === 'active') return true
       if (observed.selected.state === 'unknown' || observed.others.state === 'unknown') throw withUiMessage(new OperationRefusal('dependency-unavailable', 'Task work could not be completely observed'), ownMessage({ key: 'reasonTaskWorkCouldNotBeCompletelyObserved' }))
       return false
@@ -59,6 +65,7 @@ export class ExecutionApplication {
     return diagnosticOperation({ path: 'src/dsh-integration/execution/compose.ts' },
       { projectPath: context.projectRoot, sessionId: context.callerSessionId }, async () => {
         const work = await this.work.caller(context, signal)
+        diagnosticEvent('work.observed', { callId: context.callId, scope: 'caller', ...structuredClone(work) })
         if (work.selected.state === 'active' || work.others.state === 'active') return true
         if (!work.selected.complete || !work.others.complete) throw withUiMessage(new OperationRefusal('dependency-unavailable', 'The calling conversation work could not be completely observed'), ownMessage({ key: 'reasonTheCallingConversationWorkCouldNotBeCompletelyObserved' }))
         return false
@@ -85,8 +92,7 @@ export class ExecutionApplication {
       const state = await this.currentState(context, taskId, stepId, signal)
       if (modelOverride === null && originalAssignment) {
         const assigned = state.process.steps.find(step => step.id === stepId)!.model
-        if (assigned.provider !== originalAssignment.provider || assigned.model !== originalAssignment.model
-          || assigned.reasoningEffort !== originalAssignment.reasoningEffort) throw withUiMessage(new OperationRefusal('version-conflict', 'The stage model assignment changed during launch preparation'), ownMessage({ key: 'reasonTheStageModelAssignmentChangedDuringLaunchPreparation' }))
+        if (!sameModel(assigned, originalAssignment)) throw withUiMessage(new OperationRefusal('version-conflict', 'The stage model assignment changed during launch preparation'), ownMessage({ key: 'reasonTheStageModelAssignmentChangedDuringLaunchPreparation' }))
       }
       return state
     }
@@ -156,7 +162,7 @@ export class ExecutionApplication {
           executionBackend: { kind: context.source === 'agent' ? 'spawn-in-process' : 'standalone', providerName: context.source === 'agent' ? 'spawn' : null } }
         const stepIndex = state.process.steps.findIndex(step => step.id === stepId)
         const step = state.process.steps[stepIndex]
-        return { run, content, admission, sessionTitle: `${stepIndex + 1}. ${step.title}` }
+        return { run, content, admission, originalModel: originalAssignment!, sessionTitle: `${stepIndex + 1}. ${step.title}` }
       },
     }, context, taskId, attemptId, { stepId, modelOverride }, signal)
   }
@@ -188,16 +194,25 @@ export class ExecutionApplication {
     })
   }
 
-  /** Reconcile saved launches and persist established recovery outcomes through settle.
+  /** Reconcile saved launches for the established open task using validated state and history.
    */
   async reconcile(cwd: string): Promise<void> {
     this.runtime.reconcileResources()
-    const signal = new AbortController().signal, snapshot = await readTaskSnapshot(this.ctx.fs, cwd, signal)
-    if (snapshot.kind !== 'task') return
+    const signal = new AbortController().signal
+    const { openTasks, issues } = await readTaskStates(this.ctx.fs, cwd, signal)
+    if (issues.length || openTasks.length !== 1) return
+    const taskId = openTasks[0]!.taskIdentifier
+    let runs: Awaited<ReturnType<typeof readRuns>>
+    try {
+      runs = await readRuns(this.ctx.fs, cwd, taskId, signal)
+    } catch {
+      signal.throwIfAborted()
+      return // The project view reports the unreadable history.
+    }
     const context: CallContext = { workspaceId: '', projectRoot: cwd, source: 'panel', callId: 'reconcile', callerSessionId: null,
       callerRef: null, permissions: { mode: 'workspace-write', workspaceRoot: cwd } }
-    for (const task of snapshot.tasks) for (const run of await readRuns(this.ctx.fs, cwd, task.id, signal)) {
-      if (['starting', 'running'].includes(run.status)) await this.settle(context, run, true, task.id)
+    for (const run of runs) {
+      if (['starting', 'running'].includes(run.status)) await this.settle(context, run, true, taskId)
     }
   }
 }

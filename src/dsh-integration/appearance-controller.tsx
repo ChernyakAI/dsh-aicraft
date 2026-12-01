@@ -1,6 +1,6 @@
 /**
  * FILE: plugin/src/dsh-integration/appearance-controller.tsx
- * DESCRIPTION: Own OneC Dark registration, native choice bridge and teardown outside panel lifetime
+ * DESCRIPTION: Register OneC Dark and mount global AICraft settings, including MCP, outside panel lifetime
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
@@ -8,25 +8,25 @@ import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ComponentType } from 'react'
 import { oneCDark } from '../client/onec-dark.ts'
 import { oneCSelectStyles } from '../client/select-theme.ts'
-import { AppearancePage, AppearanceStatus } from '../client/appearance-settings.tsx'
+import { AppearanceStatus } from '../client/appearance-settings.tsx'
 import { editorLocale } from './client-locale.tsx'
-import { AppearanceSettings } from './appearance-settings.tsx'
+import type { AppearanceSettings } from './appearance-settings.tsx'
 
-/** Connect native profile settings to presentation without changing task or editor owners. @backlink MIF-81 MIF-82 */
-export function mountAppearance(ctx: Context): () => void {
-  const settings = new AppearanceSettings(ctx)
+/** Connect native profile settings to presentation without changing task or editor owners.*/
+export function mountAppearance(ctx: Context, settings: AppearanceSettings): () => void {
   const locale = editorLocale(ctx.locale)
   let alive = true, queued = false
   const unregister = ctx.theme.register(oneCDark)
   const pickerStyle = document.createElement('style')
   pickerStyle.dataset.aicraftSelectTheme = 'true'
   document.head.appendChild(pickerStyle)
-  /** Keep picker CSS tied to the actual active theme, including font adoption and native-mode return. @backlink MIF-82 TDEC-16 */
+  /** Keep picker CSS tied to the actual active theme, including font adoption and native-mode return.
+   */
   const syncPickerStyle = () => {
     const css = alive && ctx.theme.getTheme().active.id === oneCDark.id ? oneCSelectStyles : ''
     if (pickerStyle.textContent !== css) pickerStyle.textContent = css
   }
-  /** Let the native picker consume Escape before the surrounding DSH modal sees it. @backlink MIF-82 UC-212-AC-3 QR-7 */
+  /** Let the native picker consume Escape before the surrounding DSH modal sees it.*/
   const preservePickerEscape = (event: KeyboardEvent) => {
     if (!alive || !pickerStyle.textContent || event.defaultPrevented || event.key !== 'Escape'
       || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
@@ -34,7 +34,8 @@ export function mountAppearance(ctx: Context): () => void {
     if (document.querySelector('select:open')) event.stopPropagation()
   }
   document.addEventListener('keydown', preservePickerEscape, true)
-  /** Coalesce theme reconciliation into one microtask using the live context and latest accepted settings. @backlink MIF-82 TDEC-16 */
+  /** Coalesce theme reconciliation into one microtask using the live context and latest accepted settings.
+   */
   const reconcile = () => {
     if (!alive || queued) return
     queued = true
@@ -89,22 +90,22 @@ export function mountAppearance(ctx: Context): () => void {
             })
           } }
         },
-      }, props => <><Native {...props} /><AppearanceStatus settings={settings} locale={locale} /></>)
+      }, props => <><Native {...props} /><AppearanceStatus settings={settings} locale={locale} showPending={true} /></>)
       settings.setBridgeAvailable(true)
     } finally { installing = false }
   }
   const offSlots = ctx.slots.subscribe('settings.general.item', syncBridge)
   syncBridge()
-  const offPage = ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section',
-    id: 'aicraft', order: 65, label: 'AICraft' }, () => <AppearancePage settings={settings} locale={locale} />))
   reconcile()
+  /** Release appearance registrations and restore the native mode without writing the preference.
+   */
   return () => {
     alive = false
-    offSettings(); offTheme(); offSlots(); settings.dispose()
+    offSettings(); offTheme(); offSlots(); settings.setBridgeAvailable(false)
     document.removeEventListener('keydown', preservePickerEscape, true)
     pickerStyle.remove()
     const state = settings.getSnapshot()
     if (ctx.theme.getTheme().active.id === oneCDark.id && state.nativePreference) ctx.theme.setTheme(state.nativePreference)
-    unregister(); shadow?.(); offPage()
+    unregister(); shadow?.()
   }
 }

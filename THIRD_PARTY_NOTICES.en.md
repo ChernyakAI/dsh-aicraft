@@ -81,3 +81,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## EDT-MCP
+
+[The skills directory](skills/README.md) contains adapted Markdown skills and common rules from [EDT-MCP v2.26.1](https://github.com/DitriXNew/EDT-MCP/tree/bc4cbe3b459ae2e12b6f110d68d6ffbfcc69de22/agent/skills). The source directory records the modifications and date. The package includes the complete GNU Affero General Public License, version 3. [EDT-MCP license](skills/edt-mcp/EDT-MCP-LICENSE)
+
+## Vanessa Automation
+
+Copyright (c) 2018, Pautov Leonid.
+
+Two standalone AICraft skills are based on [Vanessa Automation 1.2.043.47 documents](https://github.com/Pr-Mex/vanessa-automation/tree/e797b28dd1f773a939c7e2dadf60b8db4dc44d1e/docs/AI/examples/ЗапускаемПромптыВРучную) (commit `e797b28dd1f773a939c7e2dadf60b8db4dc44d1e`): `InstructionsResearch.md`, `InstructionsWriteScenario.md`, `Правила.MD`. AICraft adapted the instructions and working rules for DSH and included them in the two `SKILL.md` files. The kit is distributed under the [BSD-3-Clause license](skills/vanessa-automation/LICENSE).

@@ -4,10 +4,12 @@ import type { CallContext, MessageRef, OperationResult, RunObservation } from '.
 import type { StepData, TaskChangeConfirmation } from '../task-management/types.ts';
 import { Service, type Context } from '@deepseek-ai/cordis';
 import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
+import type { TariffStatus } from '../types.ts';
 import type { ToolSchema } from '@deepseek-ai/dsh-llm';
 import type { CreateTaskRequest, TaskCreationConfirmation, ExecutionStatistics, InitializeProjectRequest, MaterialDocument, MaterialGroup, ProcessDefinition, ProcessDocument, ProcessTemplateLanguage, ProjectChange, ProjectPresence, ProjectSettings, ProjectView, RoleDocument, RunModel, TaskSnapshot } from '../types.ts';
 import type { Config } from './config.ts';
 import type { AgentHelp } from './types.ts';
+import type { BundledEdtMcpSkill, McpPanelSnapshot, McpProfileAction, McpProfileView, PackagedSkillAvailability } from './mcp-profile-data.ts';
 declare module '@deepseek-ai/cordis' {
     interface Context {
         /** AICraft operations shared by the panel and future agent tools. */
@@ -21,6 +23,10 @@ export declare class AicraftService extends TypertRemoteService {
     private readonly config;
     /** Project identity and filesystem operations are provided by DSH. */
     static inject: string[];
+    private mcpProfile;
+    private skillProfileReady;
+    private readonly skillAvailabilityObservers;
+    private readonly mcpAccess;
     private readonly runs;
     private readonly statisticsController;
     private readonly projectWatch;
@@ -33,6 +39,35 @@ export declare class AicraftService extends TypertRemoteService {
     /** Publish operations only after the owned accounting registration is ready.
      */
     protected [Service.init](): Promise<void>;
+    /** Attach once per native agent after preset setup, before queued work can start.
+     */
+    private installMcpAgentAccess;
+    /** Wait for the current profile's first read before preparing a chat.*/
+    waitForSkillProfile(): Promise<void>;
+    /** Read the confirmed selection synchronously at a native turn boundary.*/
+    packagedSkillAvailability(): PackagedSkillAvailability;
+    /** Invalidate cached skill discovery after the confirmed selection changes.*/
+    observeSkillAvailability(notify: () => void): () => void;
+    /** Read confirmed launch permission from the same profile that owns the registered group.*/
+    private isEdtPresetAllowed;
+    /**
+     * START_METHOD_readMcpProfile
+     * Read the active DSH profile and optionally reconcile one of its actions.
+     */
+    readMcpProfile(actionId?: string): Promise<McpProfileView>;
+    /**
+     * START_METHOD_readEdtMcpSkills
+     * Report the packaged skill catalog regardless of the current permission.
+     */
+    readEdtMcpSkills(): Promise<BundledEdtMcpSkill[]>;
+    /**
+     * START_METHOD_changeMcpProfile
+     * Apply one revision-fenced profile setting.
+     */
+    changeMcpProfile(action: McpProfileAction): Promise<McpProfileView>;
+    /** Stream the current profile's display snapshot without accepting a project or profile path.
+     */
+    mcpPanelChanges(signal: AbortSignal): AsyncIterable<McpPanelSnapshot>;
     /**
      * START_METHOD_AicraftService.changes
      * One event-driven project subscription, independent of the selected chat.
@@ -63,7 +98,14 @@ export declare class AicraftService extends TypertRemoteService {
      * START_METHOD_AicraftService.statistics
      * Fetch derived task or executor-tree statistics separately from project/UI loading.
      */
-    statistics(workspaceId: string, taskId: string, sessionId: string | null, signal: AbortSignal): Promise<ExecutionStatistics>;
+    statistics(workspaceId: string, taskId: string, sessionId: string | null, includeCost: boolean | undefined, signal: AbortSignal): Promise<ExecutionStatistics>;
+    /** Apply the confirmed choice published by the configuration owner.*/
+    applyCostPreference(enabled: boolean): void;
+    /**
+     * START_METHOD_AicraftService.costStatus
+     * Read the current tariff for this profile using the server clock.
+     */
+    costStatus(signal: AbortSignal): Promise<TariffStatus>;
     private projectPath;
     /**
      * Keep actual caller identity and the common outcome in the existing diagnostic channel.

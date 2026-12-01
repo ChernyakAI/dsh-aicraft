@@ -4,7 +4,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 export type NativePreference = 'light' | 'dark' | 'system';
-/** Immutable profile facts; an unanswered read is never a false preference. @backlink DATA-18 */
+/** Immutable profile facts; an unanswered read is never a false preference.*/
 export interface AppearanceSnapshot {
     status: 'loading' | 'ready' | 'unavailable';
     oneCDark?: boolean;
@@ -19,12 +19,18 @@ export interface AppearanceSnapshot {
     reconciled: boolean;
     bridgeAvailable: boolean;
 }
+/** Cost has its own read and write outcomes, independent of the native theme namespace.*/
+export interface CostPreferenceSnapshot extends Omit<AppearanceSnapshot, 'oneCDark' | 'nativePreference' | 'bridgeAvailable'> {
+    enabled?: boolean;
+    epoch: number;
+}
 /**
  * Own native profile observation independently of the settings page.
  */
 export declare class AppearanceSettings {
     private readonly ctx;
     private state;
+    private cost;
     private listeners;
     private alive;
     private readonly mirror;
@@ -34,28 +40,37 @@ export declare class AppearanceSettings {
     private reading?;
     private reread;
     private mirrorTrusted;
+    private costMirrorTrusted;
     private readSequence;
     private unknownAfterRead;
-    /** Subscribe before the first read and keep the shared DSH mirror as the native settings source. @backlink MIF-81 */
+    /** Subscribe before the first read and keep the shared DSH mirror as the native settings source.*/
     constructor(ctx: Context);
-    /** Read the immutable accepted profile facts. @backlink MIF-81 DATA-18 */
+    /** Read the immutable accepted profile facts.*/
     getSnapshot: () => AppearanceSnapshot;
-    /** Observe changes until the caller releases its subscription. @backlink MIF-81 QR-7 */
+    /** Return the accepted preference even if appearance is unavailable.*/
+    getCostSnapshot: () => CostPreferenceSnapshot;
+    /** Observe changes until the caller releases its subscription.*/
     subscribe: (listener: () => void) => (() => void);
     private publish;
+    /** Update only the cost snapshot and notify its consumers through the shared subscription.*/
+    private publishCost;
     setBridgeAvailable(value: boolean): void;
-    /** Start a new connection generation without comparing its revisions to the previous server. @backlink MIF-81 */
+    /** Start a new connection generation without comparing its revisions to the previous server.*/
     private reset;
-    /** Discard stale namespace answers before folding them into the shared mirror. @backlink MIF-81 DATA-18 */
+    /** Discard stale namespace answers before folding them into the shared mirror.*/
     private accept;
-    /** Publish only complete, valid profile facts; a missing namespace is not a default false. @backlink MIF-81 */
+    /** Publish only complete, valid profile facts; a missing namespace is not a default false.*/
     private derive;
-    /** Reconcile ordinary native updates while preserving the connection-generation fence. @backlink MIF-81 */
+    /** Reconcile ordinary native updates while preserving the connection-generation fence.*/
     private adoptMirror;
-    /** Read fresh Host facts, without repeating a mutation after an uncertain settlement. @backlink MIF-81 UC-218 */
+    /** Read fresh Host facts, without repeating a mutation after an uncertain settlement.*/
     refresh: () => Promise<void>;
-    /** Submit exactly one revision-fenced write and preserve the native failure. @backlink MIF-81 UC-217 UC-218 */
+    /** Save only the appearance field at the observed revision.*/
     setOneCDark(value: boolean): Promise<boolean>;
-    /** End observation without deleting the saved profile preference. @backlink MIF-81 QR-7 */
+    /** Save only the cost field at the observed revision.*/
+    setCalculateCost(value: boolean): Promise<boolean>;
+    /** Submit one native mutation and read after any unconfirmed outcome.*/
+    private write;
+    /** End observation without deleting the saved profile preference.*/
     dispose(): void;
 }

@@ -12,7 +12,7 @@ export declare const processDraftSchema: z.ZodObject<{
         en: "en";
     }>>;
     name: z.ZodString;
-    steps: z.ZodArray<z.ZodObject<{
+    steps: z.ZodArray<z.ZodPipe<z.ZodObject<{
         id: z.ZodString;
         title: z.ZodString;
         description: z.ZodOptional<z.ZodString>;
@@ -26,7 +26,21 @@ export declare const processDraftSchema: z.ZodObject<{
             model: string;
             reasoningEffort: string | null;
         } | null | undefined>>;
-    }, z.core.$loose>>;
+    }, z.core.$loose>, z.ZodTransform<{
+        [x: string]: unknown;
+        id: string;
+        title: string;
+        role: string;
+        model: import("../types.ts").RunModel;
+        description?: string | undefined;
+    }, {
+        [x: string]: unknown;
+        id: string;
+        title: string;
+        role: string;
+        model: import("../types.ts").RunModel;
+        description?: string | undefined;
+    }>>>;
 }, z.core.$loose>;
 /** Executable task routes must contain at least one step. */
 export declare const processSchema: z.ZodObject<{
@@ -35,7 +49,7 @@ export declare const processSchema: z.ZodObject<{
         en: "en";
     }>>;
     name: z.ZodString;
-    steps: z.ZodArray<z.ZodObject<{
+    steps: z.ZodArray<z.ZodPipe<z.ZodObject<{
         id: z.ZodString;
         title: z.ZodString;
         description: z.ZodOptional<z.ZodString>;
@@ -49,5 +63,19 @@ export declare const processSchema: z.ZodObject<{
             model: string;
             reasoningEffort: string | null;
         } | null | undefined>>;
-    }, z.core.$loose>>;
+    }, z.core.$loose>, z.ZodTransform<{
+        [x: string]: unknown;
+        id: string;
+        title: string;
+        role: string;
+        model: import("../types.ts").RunModel;
+        description?: string | undefined;
+    }, {
+        [x: string]: unknown;
+        id: string;
+        title: string;
+        role: string;
+        model: import("../types.ts").RunModel;
+        description?: string | undefined;
+    }>>>;
 }, z.core.$loose>;

@@ -17,10 +17,13 @@ import { workspaceDomainState } from '@deepseek-ai/dsh-workspace'
 import { randomUUID } from 'node:crypto'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import type { ExecutionAdmission, ExecutionRuntime, PreparedRun } from '../../step-execution/ports.ts'
-import type { CallContext, CallerRef, OperationResult, RunView } from '../../step-execution/types.ts'
+import type { CallContext, CallerRef, OperationResult, RunModel, RunView } from '../../step-execution/types.ts'
 import { OperationRefusal, operationProblem, verification } from '../../step-execution/application/observe-run.ts'
 import type { NativeWorkObservation } from './activity.ts'
 import { diagnosticAccepted, diagnosticEvent, diagnosticFailure } from '../diagnostics.ts'
+import { sameModel } from '../../step-execution/domain/run-state.ts'
+import { unavailableEdtPresetPermission, unavailableEdtPresetProfile, type LaunchProfileFence } from '../mcp-profile.ts'
+type ExecutorPreset = 'standard' | 'aicraft-edt-mcp'
 
 // Cordis re-creates traced wrappers; compare their documented original targets.
 const nativeIdentity = (value: unknown): unknown => value && (typeof value === 'object' || typeof value === 'function')
@@ -35,6 +38,7 @@ interface NativeAdmission {
   context: CallContext
   services: unknown[]
   sessionId: string
+  preset: ExecutorPreset | null
   unlisten?: () => void
   prepared?: PreparedRun
   accountingFailed: boolean
@@ -61,6 +65,12 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
     private readonly resolveCaller: (ref: CallerRef) => Agent | undefined,
     private readonly work: NativeWorkObservation,
     private readonly onSettled: (context: CallContext, run: RunView) => Promise<void>,
+    private readonly readCurrentStage: (context: CallContext, run: RunView,
+      signal: AbortSignal) => Promise<{ model: RunModel }>,
+    private readonly resolveModel: (model: RunModel, signal: AbortSignal) => Promise<RunModel>,
+    private readonly isEdtPresetAllowed?: () => Promise<boolean | null>,
+    private readonly fenceEdtLaunch?: LaunchProfileFence,
+    private readonly profileOwner?: () => unknown,
   ) {
     this.archivedSessions = new Set(ctx.workspaceRegistry?.archivedSessionIds ?? [])
     ctx.on('domain/changed', (change) => {
@@ -145,7 +155,7 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
     const missing = required.filter((_name, index) => !services[index])
     if (missing.length) throw withUiMessage(new OperationRefusal('dependency-unavailable', `The host is missing required native execution services: ${missing.join(', ')}`), ownMessage({ key: 'reasonTheHostIsMissingRequiredNativeExecutionServicesValue0', params: { value0: missing.join(', ') } }))
     if (typeof this.trackStatistics !== 'function') throw withUiMessage(new OperationRefusal('dependency-unavailable', 'Early executor accounting is unavailable'), ownMessage({ key: 'reasonEarlyExecutorAccountingIsUnavailable' }))
-    services.push(this.trackStatistics)
+    services.push(this.trackStatistics, this.ctx.get('profileContext'), this.ctx.get('llm'), this.ctx.get('sessionTitle'), this.profileOwner?.())
     if (context.source === 'agent') {
       const caller = context.callerRef && this.resolveCaller(context.callerRef)
       if (!caller || this.ctx.agents.get(caller.session.id) !== caller || caller.session.id !== context.callerSessionId) throw withUiMessage(new OperationRefusal('access-denied', 'The actual calling agent is no longer live'), ownMessage({ key: 'reasonTheActualCallingAgentIsNoLongerLive' }))
@@ -154,6 +164,8 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
       if (typeof provider.prepareContinuable !== 'function') throw withUiMessage(new OperationRefusal('dependency-unavailable', 'The spawn backend cannot prepare a continuable executor'), ownMessage({ key: 'reasonTheSpawnBackendCannotPrepareAContinuableExecutor' }))
       if (provider.inheritsParentContext !== false) throw withUiMessage(new OperationRefusal('dependency-unavailable', 'The spawn backend does not guarantee a fresh conversation'), ownMessage({ key: 'reasonTheSpawnBackendDoesNotGuaranteeAFreshConversation' }))
       if (provider.capabilities?.agentOptions !== true) throw withUiMessage(new OperationRefusal('dependency-unavailable', 'The spawn backend cannot select explicit executor model options'), ownMessage({ key: 'reasonTheSpawnBackendCannotSelectExplicitExecutorModelOptions' }))
+      if (provider.capabilities?.agentPreset !== true) throw withUiMessage(new OperationRefusal('dependency-unavailable', 'The spawn backend cannot select an explicit executor preset'),
+        ownMessage({ key: 'reasonCannotSelectExecutorPreset' }))
       services.push(runtime, provider, caller)
     }
     return services.map(nativeIdentity)
@@ -165,7 +177,9 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
     signal.throwIfAborted()
     const identity = {}, services = this.services(context)
     const sessionId = `session-${randomUUID()}`
-    const token: NativeAdmission = { context, services, sessionId, accountingFailed: false }
+    const preset = await this.resolvePreset()
+    if (preset !== null) await this.requireAvailablePreset(preset)
+    const token: NativeAdmission = { context, services, sessionId, preset, accountingFailed: false }
     token.unlisten = this.ctx.on('agent/created', async ({ agent }) => {
       if (agent.session.id !== sessionId || !token.prepared) return undefined
       try {
@@ -184,6 +198,23 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
     return { identity, sessionId }
   }
 
+  /** Apply the profile permission to a new executor only.*/
+  private async resolvePreset(): Promise<ExecutorPreset | null> {
+    const allowed = await this.isEdtPresetAllowed?.()
+    if (allowed == null) return null
+    return allowed ? 'aicraft-edt-mcp' : 'standard'
+  }
+
+  /** Refuse a preset whose native composition has a known failure.
+   */
+  private async requireAvailablePreset(preset: ExecutorPreset): Promise<void> {
+    const { broken } = await this.ctx.agentPresets.resolve(preset)
+    if (broken !== undefined) {
+      throw withUiMessage(new OperationRefusal('dependency-unavailable', `Executor preset "${preset}" is unavailable: ${broken}`),
+        ownMessage({ key: 'reasonExecutorPresetUnavailable', params: { preset }, details: [broken] }))
+    }
+  }
+
   /** Release the reserved admission and its addressed creation listener.
    */
   releaseAdmission(admission: ExecutionAdmission): void {
@@ -193,6 +224,13 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
     this.admissions.delete(admission.identity)
     try { token.unlisten?.() }
     catch (error) { this.ctx.get('logger')?.warn(`AICraft creation listener release failed: ${String(error)}`) }
+  }
+
+  /** Require a current profile owner to check permission through native dispatch.*/
+  private dispatchLaunch<T>(signal: AbortSignal,
+    dispatch: (allowed: boolean, verify: () => Promise<void>, isCurrent?: () => boolean) => Promise<T>): Promise<T> {
+    if (!this.fenceEdtLaunch) throw unavailableEdtPresetProfile()
+    return this.fenceEdtLaunch(signal, dispatch)
   }
 
   /** Dispatch the prepared launch through its admitted native execution path.
@@ -206,34 +244,75 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
       const services = this.services(context)
       if (!token || token.context !== context || token.services.some((service, index) => service !== services[index])) throw withUiMessage(new OperationRefusal('dependency-unavailable', 'Native execution services changed after admission'), ownMessage({ key: 'reasonNativeExecutionServicesChangedAfterAdmission' }))
       if (run.sessionId !== token.sessionId) throw withUiMessage(new OperationRefusal('state-conflict', 'The reserved executor identity changed before dispatch'), ownMessage({ key: 'reasonTheReservedExecutorIdentityChangedBeforeDispatch' }))
-      token.prepared = prepared
-      diagnosticAccepted({ workspaceId: context.workspaceId, taskId: run.taskId, stepId: run.stepId, runId: run.id,
-        sessionId: run.sessionId })
-      this.work.pending.add(run.sessionId)
+      // Persist the refusal for the original attempt through the normal dispatch result.
+      if (token.preset === null) throw unavailableEdtPresetPermission()
+      await this.requireAvailablePreset(token.preset)
+      if (!sameModel(await this.resolveModel(prepared.originalModel, signal), run.model)) {
+        throw withUiMessage(new OperationRefusal('version-conflict', 'The resolved model changed during launch preparation'),
+          ownMessage({ key: 'reasonResolvedModelChangedDuringLaunch' }))
+      }
       const selected = { provider: run.model.provider, model: run.model.model,
         ...(run.model.reasoningEffort === null ? context.source === 'agent' ? { reasoningEffort: undefined } : {}
           : { reasoningEffort: ReasoningEffortId(run.model.reasoningEffort) }) }
-      if (context.source === 'agent') {
-        // DSH rc.3 keeps the live title configuration private in TypeScript.
-        const titleConfig = Reflect.get(this.ctx.sessionTitle, 'config') as { maxTitleBytes: number }
-        invoked = true
-        const activation = await this.ctx.get('subagents')!.startActivation({ provider: 'spawn', childId: brandString<SessionId>(run.sessionId),
-          label: normalizeSessionTitle(prepared.sessionTitle, titleConfig.maxTitleBytes), delivery: 'parent', signal,
-          parent: this.resolveCaller(context.callerRef!)!, cwd: context.projectRoot, prompt: prepared.content,
-          agentOptions: selected })
+      const sessionId = brandString<SessionId>(run.sessionId)
+      /** Recheck the saved route and profile before handing the prepared executor to DSH.*/
+      const dispatch = async (allowed: boolean, verifyProfile?: () => Promise<void>, isCurrentProfile?: () => boolean) => {
+        const stage = await this.readCurrentStage(context, run, signal)
+        if (run.request?.modelOverride === null && !sameModel(stage.model, prepared.originalModel)) {
+          throw withUiMessage(new OperationRefusal('version-conflict', 'The stage model assignment changed during launch preparation'),
+            ownMessage({ key: 'reasonTheStageModelAssignmentChangedDuringLaunchPreparation' }))
+        }
+        await verifyProfile?.()
+        const preset = allowed ? 'aicraft-edt-mcp' : 'standard'
+        if (preset !== token.preset) {
+          throw withUiMessage(new OperationRefusal('version-conflict', 'The profile permission for EDT-MCP changed during launch preparation'),
+            ownMessage({ key: 'reasonEdtPresetPermissionChangedDuringLaunch' }))
+        }
+        if (isCurrentProfile && !isCurrentProfile()) {
+          throw withUiMessage(new OperationRefusal('dependency-unavailable', 'The active EDT-MCP profile changed during launch preparation'),
+            ownMessage({ key: 'reasonEdtPresetProfileChangedDuringLaunch' }))
+        }
+        signal.throwIfAborted()
+        const currentServices = this.services(context)
+        if (token.services.some((service, index) => service !== currentServices[index])) {
+          throw withUiMessage(new OperationRefusal('dependency-unavailable', 'Native execution services changed after admission'),
+            ownMessage({ key: 'reasonNativeExecutionServicesChangedAfterAdmission' }))
+        }
+        token.prepared = prepared
+        diagnosticAccepted({ workspaceId: context.workspaceId, taskId: run.taskId, stepId: run.stepId, runId: run.id,
+          sessionId: run.sessionId })
+        this.work.pending.add(run.sessionId)
+        if (context.source === 'agent') {
+          // DSH keeps the live title configuration private in TypeScript.
+          const titleConfig = Reflect.get(this.ctx.sessionTitle, 'config') as { maxTitleBytes: number }
+          const label = normalizeSessionTitle(prepared.sessionTitle, titleConfig.maxTitleBytes)
+          const parent = this.resolveCaller(context.callerRef!)!
+          const subagents = this.ctx.get('subagents')!
+          invoked = true
+          const pending = subagents.startActivation({ provider: 'spawn', childId: sessionId, label, delivery: 'parent', signal,
+            parent, cwd: context.projectRoot, prompt: prepared.content, agentOptions: selected, agentPreset: preset })
+          void pending.catch(() => undefined)
+          return { kind: 'agent' as const, pending }
+        }
+        const pending = this.ctx.agents.create({ sessionId, meta: { cwd: context.projectRoot, agentPreset: preset },
+          agentOptions: selected, signal, setup: async (agentCtx, agent) => {
+            await this.ctx.agentPresets.mount(agentCtx, preset)
+            installModelSelection(agentCtx)
+            agent.session.append('model/selection', selected)
+          } })
+        void pending.catch(() => undefined)
+        return { kind: 'panel' as const, pending }
+      }
+      const native = await this.dispatchLaunch(signal, dispatch)
+      if (native.kind === 'agent') {
+        const activation = await native.pending
         diagnosticEvent('native.execution-accepted', { messageId: activation.messageId, callId: context.callId,
           callerSessionId: context.callerSessionId }, { path: 'src/dsh-integration/execution/runtime.ts' })
         void activation.result.then(() => this.stopping ? undefined : this.onSettled(context, run)).catch(error => this.ctx.get('logger')?.warn(`AICraft run observation failed: ${String(error)}`))
         return { operationStatus: 'confirmed', value: { messageId: activation.messageId } }
       }
-      const preset = await this.ctx.agentPresets.resolve()
-      handle = await this.ctx.agents.create({ sessionId: brandString<SessionId>(run.sessionId),
-        meta: { cwd: context.projectRoot, agentPreset: preset.id }, agentOptions: selected, signal,
-        setup: async (agentCtx, agent) => {
-          await this.ctx.agentPresets.mount(agentCtx, preset.id)
-          installModelSelection(agentCtx)
-          agent.session.append('model/selection', selected)
-        } })
+      handle = await native.pending
+      signal.throwIfAborted()
       this.handles.set(run.id, handle)
       this.active.add(run.id)
       this.work.initial.add(run.sessionId)
@@ -251,7 +330,10 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
       diagnosticEvent('native.execution-failure', { callId: context.callId, callerSessionId: context.callerSessionId,
         sessionId: run.sessionId, acceptanceMayHaveStarted: invoked && !token?.accountingFailed, error: diagnosticFailure(error) }, { path: 'src/dsh-integration/execution/runtime.ts' })
       if (!invoked || token?.accountingFailed || nativeRefusal(error, ['UNAUTHORIZED', 'DUPLICATE_CHILD', 'ACTIVATION_LIMIT_REACHED', 'UNSUPPORTED_CAPABILITY', 'DRAINING', 'ACTIVATION_CLOSING', 'PRESET_UNAVAILABLE', 'PROVIDER_CHANGED'])) {
-        if (handle) await handle.dispose()
+        if (handle) {
+          try { await handle.dispose() }
+          catch (failure) { this.ctx.get('logger')?.warn(`AICraft refused executor release failed: ${String(failure)}`) }
+        }
         this.work.initial.delete(run.sessionId)
         return { operationStatus: 'rejected', problem: { ...operationProblem(context, error), code: error instanceof OperationRefusal ? error.code : 'dependency-unavailable' } }
       }

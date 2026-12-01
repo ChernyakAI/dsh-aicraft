@@ -43,10 +43,20 @@ export declare const runSchema: z.ZodObject<{
         key: z.ZodString;
         params: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber]>>>;
         details: z.ZodOptional<z.ZodArray<z.ZodString>>;
+        related: z.ZodOptional<z.ZodArray<z.ZodObject<{
+            key: z.ZodString;
+            params: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber]>>>;
+            details: z.ZodOptional<z.ZodArray<z.ZodString>>;
+        }, z.core.$strip>>>;
     }, z.core.$strip>, z.ZodTransform<UiMessage, {
         key: string;
         params?: Record<string, string | number> | undefined;
         details?: string[] | undefined;
+        related?: {
+            key: string;
+            params?: Record<string, string | number> | undefined;
+            details?: string[] | undefined;
+        }[] | undefined;
     }>>>;
     taskId: z.ZodOptional<z.ZodString>;
     attemptId: z.ZodOptional<z.ZodString>;
@@ -68,14 +78,32 @@ export declare const runSchema: z.ZodObject<{
         }>;
         messageId: z.ZodNullable<z.ZodString>;
         reason: z.ZodNullable<z.ZodString>;
+        reasonCode: z.ZodOptional<z.ZodEnum<{
+            "invalid-input": "invalid-input";
+            "access-denied": "access-denied";
+            "not-found": "not-found";
+            "state-conflict": "state-conflict";
+            "version-conflict": "version-conflict";
+            "dependency-unavailable": "dependency-unavailable";
+        }>>;
         reasonMessage: z.ZodOptional<z.ZodPipe<z.ZodObject<{
             key: z.ZodString;
             params: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber]>>>;
             details: z.ZodOptional<z.ZodArray<z.ZodString>>;
+            related: z.ZodOptional<z.ZodArray<z.ZodObject<{
+                key: z.ZodString;
+                params: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnion<readonly [z.ZodString, z.ZodNumber]>>>;
+                details: z.ZodOptional<z.ZodArray<z.ZodString>>;
+            }, z.core.$strip>>>;
         }, z.core.$strip>, z.ZodTransform<UiMessage, {
             key: string;
             params?: Record<string, string | number> | undefined;
             details?: string[] | undefined;
+            related?: {
+                key: string;
+                params?: Record<string, string | number> | undefined;
+                details?: string[] | undefined;
+            }[] | undefined;
         }>>>;
     }, z.core.$strip>>;
     initialTurn: z.ZodOptional<z.ZodObject<{

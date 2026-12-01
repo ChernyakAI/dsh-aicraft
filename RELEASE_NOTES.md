@@ -1,5 +1,14 @@
 # Release notes
 
+## Version 0.5.1
+
+- Adds a settings group for development on the 1C:Enterprise 8 platform and a ready-made EDT-MCP preset with general guidance and skills for EDT-MCP and Vanessa Automation.
+- Adds ready-made MCP connection options for EDT-MCP, v8std and Vanessa Automation, plus custom MCP servers, in the 1C development settings group. When the general 1C option is enabled, the plugin panel shows connections and their tool counts.
+- Combines task and chat statistics, adds generation speed by model and provider, and makes cost estimation optional (DeepSeek API usage only). Cost estimation is off by default.
+- Updates the plugin interface and improves usability.
+- Adds npm installation and updates through the native DSH package manager.
+- Fixes identified bugs.
+
 ## Version 0.4.2
 
 - Adds support for **DeepSeek Harness 0.2.2-rc.5**.

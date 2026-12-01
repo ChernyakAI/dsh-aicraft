@@ -21,12 +21,14 @@ export function notice(value: unknown, context?: UiMessage): Notice {
  * Translate a known descriptor; unknown keys use an action explanation and the original diagnostic.
  */
 export function messageText(t: Translator, message: UiMessage | undefined, original?: string | null): string {
+  const related = message?.related?.map(reason => messageText(t, reason)) ?? []
   if (!message || !Object.hasOwn(en, message.key)) {
     const details = original ?? message?.details?.join('\n')
-    return details ? `${t('originalDetails')}: ${details}` : t('operationFailed')
+    return [details ? `${t('originalDetails')}: ${details}` : t('operationFailed'), ...related].join('\n')
   }
   const params = message.key === 'launchFound' && message.params ? { ...message.params, outcome: t(message.params.outcome === 'failed' ? 'runFailed' : message.params.outcome as 'completed' | 'interrupted' | 'unknown'), availability: t(message.params.availability as 'available' | 'unavailable') } : message.params
-  return [t(message.key as keyof typeof en, params), ...(message.details ?? [])].join('\n')
+  return [t(message.key as keyof typeof en, params), ...(message.details ?? []),
+    ...related].join('\n')
 }
 
 /**

@@ -14,6 +14,9 @@ import { modelAssignmentSchema } from '../step-execution/schemas.ts'
 import type { RunModel,RunView } from '../step-execution/types.ts'
 import { readTaskSnapshot,readTaskState } from '../task-management/queries.ts'
 import { targetFor } from '../work-materials/artifact-files.ts'
+import { type processSchema } from '../project-settings/schemas.ts'
+import type { z } from 'zod'
+type ProcessStep = z.infer<typeof processSchema>['steps'][number]
 /**
  * START_METHOD_setStepModel
  * Persist a task-specific model assignment without changing project templates.
@@ -30,27 +33,48 @@ export async function setStepModel(
   resolveModel: (model: RunModel, signal: AbortSignal) => Promise<RunModel>,
 ): Promise<void> {
   return diagnosticOperation({ path: 'src/step-execution/models.ts', method: 'setStepModel' }, { projectPath: cwd, taskId: taskId, stepId: stepId }, async () => {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(taskId) || !/^[a-z][a-z0-9-]*$/.test(stepId)) throw diagnosticRejection(withUiMessage(new Error('Invalid task or step ID'), ownMessage({ key: 'reasonInvalidTaskOrStepID' })))
-    const model = validate(modelAssignmentSchema, input)
-    await targetFor(fs, cwd, `.aicraft/tasks/${taskId}/process.json`, signal)
-    await withFileLock(join(cwd, '.aicraft'), async () => {
-      const snapshot = await readTaskSnapshot(fs, cwd, signal)
-      if (snapshot.kind !== 'task' || snapshot.tasks[0]?.id !== taskId) throw diagnosticRejection(withUiMessage(new Error('Only the open, unambiguous task can be changed'), ownMessage({ key: 'reasonOnlyTheOpenUnambiguousTaskCanBeChanged' })))
-      const path = `.aicraft/tasks/${taskId}/process.json`
-      const target = await targetFor(fs, cwd, path, signal)
-      const info = await fs.lstat(path, { cwd }, signal)
-      if (info && info.type !== 'file') throw diagnosticRejection(withUiMessage(new Error('Task process must be a regular file'), ownMessage({ key: 'reasonTaskProcessMustBeARegularFile' })))
-      const version = info ? (await fs.stat(target, signal))?.version : undefined
-      if (info && !version) throw diagnosticRejection(withUiMessage(new Error('Task process changed while loading; refresh before saving'), ownMessage({ key: 'reasonTaskProcessChangedWhileLoadingRefreshBeforeSaving' })))
-      const state = { ...await readTaskState(fs, cwd, taskId, signal), runs: await readRuns(fs, cwd, taskId, signal) }
-      if (await hasActiveRun(state.runs, isActive)) throw diagnosticRejection(withUiMessage(new Error('Wait for the task executor before changing its model'), ownMessage({ key: 'reasonWaitForTheTaskExecutorBeforeChangingItsModel' })))
-      const step = state.process.steps.find(step => step.id === stepId)
-      if (!step) throw diagnosticRejection(withUiMessage(new Error('Step is missing from the task process'), ownMessage({ key: 'reasonStepIsMissingFromTheTaskProcess' })))
-      await resolveModel(model, signal)
-      step.model = model
-      await diagnosticPublication(() => fs.writeText(target, JSON.stringify(state.process, null, 2) + '\n', info ? { kind: 'replaceIfVersion', version: version! } : { kind: 'createIfAbsent' }, signal, { mode: 'workspace-write', workspaceRoot: cwd }), target, 'writeText')
-    }, { waitMs: waitMs })
-
+    await changeAssignment(fs, waitMs, isActive, cwd, taskId, stepId, signal, () => {
+      const model = validate(modelAssignmentSchema, input)
+      return async (step) => {
+        await resolveModel(model, signal)
+        step.model = model
+      }
+    })
   })
 }
 // END_METHOD_setStepModel
+
+/** Fence a task step assignment with the project lock and saved process version.*/
+async function changeAssignment(fs: FileSystem, waitMs: number, isActive: (run: RunView) => boolean | Promise<boolean>,
+  cwd: string, taskId: string, stepId: string, signal: AbortSignal,
+  validateChange: () => (step: ProcessStep) => void | Promise<void>): Promise<void> {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(taskId) || !/^[a-z][a-z0-9-]*$/.test(stepId)) throw diagnosticRejection(withUiMessage(new Error('Invalid task or step ID'), ownMessage({ key: 'reasonInvalidTaskOrStepID' })))
+  const change = validateChange()
+  await targetFor(fs, cwd, `.aicraft/tasks/${taskId}/process.json`, signal)
+  await withFileLock(join(cwd, '.aicraft'), async () => {
+    const snapshot = await readTaskSnapshot(fs, cwd, signal)
+    if (snapshot.kind !== 'task' || snapshot.tasks[0]?.id !== taskId) throw diagnosticRejection(withUiMessage(new Error('Only the open, unambiguous task can be changed'), ownMessage({ key: 'reasonOnlyTheOpenUnambiguousTaskCanBeChanged' })))
+    const path = `.aicraft/tasks/${taskId}/process.json`
+    const target = await targetFor(fs, cwd, path, signal)
+    const info = await fs.lstat(path, { cwd }, signal)
+    if (info && info.type !== 'file') throw diagnosticRejection(withUiMessage(new Error('Task process must be a regular file'), ownMessage({ key: 'reasonTaskProcessMustBeARegularFile' })))
+    const version = info ? (await fs.stat(target, signal))?.version : undefined
+    if (info && !version) throw diagnosticRejection(withUiMessage(new Error('Task process changed while loading; refresh before saving'), ownMessage({ key: 'reasonTaskProcessChangedWhileLoadingRefreshBeforeSaving' })))
+    const state = { ...await readTaskState(fs, cwd, taskId, signal), runs: await readRuns(fs, cwd, taskId, signal) }
+    if (await hasActiveRun(state.runs, isActive)) {
+      throw diagnosticRejection(withUiMessage(new Error('Wait for the task executor before changing its model'),
+        ownMessage({ key: 'reasonWaitForTheTaskExecutorBeforeChangingItsModel' })))
+    }
+    const index = state.process.steps.findIndex(step => step.id === stepId)
+    if (index < 0) throw diagnosticRejection(withUiMessage(new Error('Step is missing from the task process'), ownMessage({ key: 'reasonStepIsMissingFromTheTaskProcess' })))
+    const step = state.process.steps[index]!
+    await change(step)
+    const content = JSON.stringify(state.process, null, 2) + '\n'
+    await diagnosticPublication(async () => {
+      const result = await fs.writeText(target, content, info ? { kind: 'replaceIfVersion', version: version! }
+        : { kind: 'createIfAbsent' }, signal, { mode: 'workspace-write', workspaceRoot: cwd })
+      return result
+    }, target, 'writeText')
+  }, { waitMs: waitMs })
+
+}

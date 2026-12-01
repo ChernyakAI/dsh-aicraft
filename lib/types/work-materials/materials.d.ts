@@ -4,7 +4,7 @@ import type { MutationProgress } from '../step-execution/types.ts';
 export { targetFor } from '../work-materials/artifact-files.ts';
 /**
  * START_METHOD_listMaterials
- * List task and project documents without reading their contents or requiring a chat.
+ * List the request and project knowledge independently of the process used for step groups.
  */
 export declare function listMaterials(fs: FileSystem, cwd: string, taskId: string | null, signal: AbortSignal): Promise<MaterialGroup[]>;
 /**

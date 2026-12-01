@@ -1,4 +1,5 @@
-import type { RunDispatch, RunRequest, RunView } from '../types.ts';
+import type { RunDispatch, RunModel, RunRequest, RunView } from '../types.ts';
+export declare const sameModel: (left: RunModel | null, right: RunModel | null) => boolean;
 /**
  * A retry compares the original explicit request, never the current model or prompt.
  */

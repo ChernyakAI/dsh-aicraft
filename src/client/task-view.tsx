@@ -38,8 +38,8 @@ function StepStatusIcon({ status }: { status: StepView['status'] }): ReactNode {
 /**
  * Compact stage commands using the same menu and button primitives as DSH.
  */
-export function StepActions({ blocked, step, previousSteps, returnTo, current, disabled, busy, setModel, prompt, run,
-  runWithModel, modelCatalog, t, select }: {
+export function StepActions({ blocked, step, previousSteps, returnTo, current, disabled, busy, setModel,
+  prompt, run, runWithModel, modelCatalog, t, select }: {
   blocked: boolean
   step: StepView
   previousSteps: StepView[]
@@ -109,7 +109,7 @@ export function StepActions({ blocked, step, previousSteps, returnTo, current, d
   close={() => { if (!busy) setChoosingAssignment(false) }} confirm={(model) => { void setModel(model).then(() =>
     setChoosingAssignment(false)) }} />}
   {choosingModel && <StepModelDialog stepTitle={step.title} initialModel={step.model}
-    disabled={disabled || !current || busy} t={t} modelCatalog={modelCatalog}
+    disabled={cannotChange || !current || busy} t={t} modelCatalog={modelCatalog}
     close={() => setChoosingModel(false)} confirm={(model) => { if (model) { setChoosingModel(false); runWithModel(model) } }} />}
   </>
 }

@@ -16,7 +16,11 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { withUiMessage } from '../ui-message.ts'
 import { notice } from '../client/messages.ts'
 import { aicraftTextStyles } from '../client/theme-text.ts'
+import { SettingsPage } from '../client/settings-page.tsx'
+import type { McpProfileAction } from './mcp-profile-data.ts'
+import { AppearanceSettings } from './appearance-settings.tsx'
 import { mountAppearance } from './appearance-controller.tsx'
+import { mcpPanelObserver } from './mcp-panel-observer.ts'
 import { mountPanelNavigation } from './panel-navigation.ts'
 import { editorLocale } from './client-locale.tsx'
 import { requireConfirmation } from './operation-result.ts'
@@ -41,15 +45,49 @@ export async function apply(ctx: Context): Promise<void> {
   const disposeRemote = await ctx.remote.$mount(remote)
   ctx.effect(() => disposeRemote, 'aicraft: remote')
   ctx.effect(() => ctx.locale.register('aicraft', { en, zh, ru, ja, es, fr, de, pt }), 'aicraft: translations')
-  ctx.inject(['configForms', 'theme', 'remote.settings'], (owner) => {
-    owner.effect(() => {
-      const style = document.createElement('style')
-      style.textContent = aicraftTextStyles
-      document.head.appendChild(style)
-      return () => style.remove()
-    }, 'aicraft: scoped text colors')
-    owner.effect(() => mountAppearance(owner), 'aicraft: profile appearance')
+  /** Share the native profile observer between settings and the panel, independently of theme ownership.
+   */
+  ctx.inject(['configForms', 'remote.settings', 'remote.aicraft'], profileCtx => mountProfile(profileCtx))
+}
+// END_METHOD_apply
+
+/** Mount the shared settings page and panel bindings for the current DSH profile.
+ */
+function mountProfile(ctx: Context): void {
+  const settings = new AppearanceSettings(ctx)
+  const locale = editorLocale(ctx.locale)
+  ctx.effect(() => () => settings.dispose(), 'aicraft: profile settings observation')
+  ctx.effect(() => {
+    const style = document.createElement('style')
+    style.textContent = aicraftTextStyles
+    document.head.appendChild(style)
+    return () => style.remove()
+  }, 'aicraft: scoped text colors')
+  ctx.inject(['theme'], (owner) => {
+    owner.effect(() => mountAppearance(owner, settings), 'aicraft: profile appearance')
   })
+  const mcp = {
+    /** Read the saved connections and the optional action outcome.*/
+    async read(actionId?: string) {
+      const result = await ctx.remote.aicraft.readMcpProfile(actionId)
+      if (!result.ok) throw new Error('Could not read profile connections')
+      return result.value
+    },
+    /** Submit the selected MCP action once.*/
+    async change(action: McpProfileAction) {
+      const result = await ctx.remote.aicraft.changeMcpProfile(action)
+      if (!result.ok) throw new Error('MCP profile change was not confirmed')
+      return result.value
+    },
+    /** Read metadata for the preset's bundled skills.*/
+    async skills() {
+      const result = await ctx.remote.aicraft.readEdtMcpSkills()
+      if (!result.ok) throw result.error
+      return result.value
+    },
+  }
+  ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section',
+    id: 'aicraft', order: 65, label: 'AICraft' }, () => <SettingsPage settings={settings} locale={locale} mcp={mcp} />))
   const t = ctx.locale.bind('aicraft')
   const panelId = 'aicraft' as MainPanelId
   ctx.inject(['remote', 'remote.aicraft', 'remote.session', 'connection', 'workspaces', 'sidebarRight', 'sidebarRightTabs', 'uiSession', 'uiWorkspace'], (panelCtx) => {
@@ -71,7 +109,7 @@ export async function apply(ctx: Context): Promise<void> {
     panelCtx.effect(() => panelCtx.sidebarRight.registerCloseHandler('aicraft', (sessionId) => {
       navigation.close(sessionId)
     }), 'aicraft: explicit tab close')
-    /** Explicitly reveal AICraft after leaving its launcher. @backlink INTEGRATION-1 */
+    /** Explicitly reveal AICraft after leaving its launcher.*/
     const openSidebar = (): void => {
       if (panelCtx.uiSession.adapter.current.getSnapshot().key === undefined) return
       panelCtx.layout.selectPanel(null)
@@ -81,8 +119,77 @@ export async function apply(ctx: Context): Promise<void> {
     const panelElement = document.createElement('div')
     Object.assign(panelElement.style, { display: 'flex', flexDirection: 'column', flex: '1 1 0', height: '100%', minHeight: '0' })
     const panelRoot = createRoot(panelElement)
-    let executorScroll: number | undefined
+    type ScrollPosition = { task: number; history: number; shell: number }
+    let executorScroll: ScrollPosition | undefined
+    let retainedScroll: ScrollPosition = { task: 0, history: 0, shell: 0 }
+    let scrollContext: string | undefined
+    let panelVisible = false
+    const scrollports = { task: '.aicraft-panel-scroll', history: '.aicraft-run-history', shell: '.aicraft-panel-shell' } as const
+    /** Reset retained positions when the selected workspace/task owner changes.
+     */
+    const synchronizeScrollContext = () => {
+      const context = panelElement.querySelector<HTMLElement>('[data-aicraft-context]')?.dataset.aicraftContext
+      if (context === scrollContext) return
+      scrollContext = context
+      retainedScroll = { task: 0, history: 0, shell: 0 }
+      executorScroll = undefined
+    }
+    /** Retain visible scroll positions before DSH can detach or resize the native container.
+     */
+    const rememberScroll = () => {
+      if (!panelVisible || executorScroll !== undefined || !panelElement.isConnected) return
+      synchronizeScrollContext()
+      for (const key of Object.keys(scrollports) as (keyof ScrollPosition)[]) {
+        const node = panelElement.querySelector(scrollports[key])
+        if (node && node.getBoundingClientRect().height > 0) retainedScroll[key] = node.scrollTop
+      }
+    }
+    panelElement.addEventListener('scroll', rememberScroll, true)
+    panelCtx.effect(() => () => panelElement.removeEventListener('scroll', rememberScroll, true))
+    /** Freeze the retained task context for navigation, including temporarily detached containers.
+     */
+    const captureScroll = () => {
+      synchronizeScrollContext()
+      executorScroll ??= { ...retainedScroll }
+    }
     panelCtx.effect(() => () => { panelRoot.unmount(); panelElement.remove() }, 'aicraft: persistent panel')
+    /** Restore all scrollports after the visible panel and its inner layout have committed.
+     */
+    const PersistentPanel = (props: PanelProps): ReactNode => {
+      useLayoutEffect(() => {
+        synchronizeScrollContext()
+        panelVisible = props.visible
+        if (!props.visible || executorScroll === undefined) return
+        const saved = executorScroll
+        const task = panelElement.querySelector('.aicraft-panel-scroll')
+        const history = panelElement.querySelector('.aicraft-run-history')
+        const shell = panelElement.querySelector('.aicraft-panel-shell')
+        // Footer observations, including the tariff, can arrive after the visible commit.
+        // Restore against each resulting viewport size until the user's next interaction.
+        const restore = () => {
+          task?.scrollTo({ top: saved.task })
+          history?.scrollTo({ top: saved.history })
+          shell?.scrollTo({ top: saved.shell })
+        }
+        const observer = new ResizeObserver(restore)
+        const events = ['pointerdown', 'wheel', 'keydown'] as const
+        const stop = () => {
+          observer.disconnect()
+          for (const event of events) panelElement.removeEventListener(event, resume, true)
+        }
+        const resume = () => { executorScroll = undefined; stop(); rememberScroll() }
+        for (const event of events) panelElement.addEventListener(event, resume, { capture: true, passive: true })
+        if (shell) {
+          observer.observe(shell)
+          if (shell.firstElementChild) observer.observe(shell.firstElementChild)
+        }
+        if (task) observer.observe(task)
+        if (history) observer.observe(history)
+        restore()
+        return stop
+      })
+      return <AicraftPanel {...props} />
+    }
     /**
      * Move the persistent panel between DSH containers without replacing its local state.
      */
@@ -93,22 +200,25 @@ export async function apply(ctx: Context): Promise<void> {
       useLayoutEffect(() => {
         const host = target.current
         return () => {
-          if (panelElement.parentElement === host) panelRoot.render(<AicraftPanel {...latest.current} visible={false} />)
+          if (panelElement.parentElement === host) {
+            captureScroll()
+            panelRoot.render(<PersistentPanel {...latest.current} visible={false} />)
+          }
         }
       }, [])
       useLayoutEffect(() => {
         if (!active || !target.current) {
-          if (panelElement.parentElement === target.current) panelRoot.render(<AicraftPanel {...props} visible={false} />)
+          if (panelElement.parentElement === target.current) {
+            captureScroll()
+            panelRoot.render(<PersistentPanel {...props} visible={false} />)
+          }
           return
         }
         if (panelElement.parentElement !== target.current) {
+          captureScroll()
           target.current.appendChild(panelElement)
-          if (executorScroll !== undefined) {
-            panelElement.firstElementChild?.scrollTo({ top: executorScroll })
-            executorScroll = undefined
-          }
         }
-        panelRoot.render(<AicraftPanel {...props} visible={true} />)
+        panelRoot.render(<PersistentPanel {...props} visible={true} />)
       })
       return <div ref={target} style={{ display: 'flex', flexDirection: 'column', flex: '1 1 0', height: '100%', minHeight: 0 }} />
     }
@@ -133,6 +243,7 @@ export async function apply(ctx: Context): Promise<void> {
       }, [props.sessionId, active, tab.signal, tab.navigation.revision, sidebar.expanded, focused, current])
       return <PanelHost {...props} active={active} />
     }
+    /** Follow the selected native conversation and attach the retained panel to the main container. */
     const Launcher = (props: PropsRuntime<'main'> & PropsLocale<'aicraft'> & InjectFace<PanelFace>): ReactNode => {
       const current = panelCtx.uiSession.adapter.current
       const sessionId = useSyncExternalStore(
@@ -144,6 +255,9 @@ export async function apply(ctx: Context): Promise<void> {
       return <PanelHost {...props} sessionId={sessionId} active={active} />
     }
     let closingProject = Promise.resolve()
+    /** Bind the MCP observation to this native connection, independently of project refreshes.*/
+    const followMcpPanel = mcpPanelObserver(connection, panelCtx.remote,
+      generation => panelCtx.remote.aicraft.mcpPanelChanges(generation))
     let editors: ReturnType<typeof mountMaterialEditors>
     /**
      * Require task-change confirmation before independently reading the refreshed project.
@@ -184,6 +298,8 @@ export async function apply(ctx: Context): Promise<void> {
           }
         } finally { signal.removeEventListener('abort', cancel); await close() }
       },
+      /** Observe the profile through sequential native stream openings.*/
+      followMcpPanel,
       /**
        * Read service connectivity and preserve the native failure reason.
        */
@@ -290,8 +406,16 @@ export async function apply(ctx: Context): Promise<void> {
       /**
        * Read task or session statistics independently of the project snapshot.
        */
-      statistics: async (workspaceId, taskId, sessionId, signal) => {
-        const result = await panelCtx.remote.aicraft.statistics(workspaceId, taskId, sessionId, signal)
+      statistics: async (workspaceId, taskId, sessionId, signal, includeCost) => {
+        const result = await panelCtx.remote.aicraft.statistics(workspaceId, taskId, sessionId, includeCost, signal)
+        if (!result.ok) throw result.error
+        return result.value
+      },
+      /** Observe the accepted cost preference without coupling to the settings page.*/
+      useCostPreference: () => useSyncExternalStore(settings.subscribe, settings.getCostSnapshot),
+      /** Read the active tariff for this profile.*/
+      readCostStatus: async (signal) => {
+        const result = await panelCtx.remote.aicraft.costStatus(signal)
         if (!result.ok) throw result.error
         return result.value
       },
@@ -407,12 +531,11 @@ export async function apply(ctx: Context): Promise<void> {
 
       /**
        * START_METHOD_openExecutor
-       * Open the linked executor chat while preserving the panel scroll position.
+       * Open the linked executor chat while preserving all three panel scroll positions.
        */
 
       openExecutor: (sessionId) => {
-        if (panelCtx.uiSession.adapter.current.getSnapshot().key !== sessionId) executorScroll =
-          panelElement.firstElementChild?.scrollTop ?? 0
+        if (panelCtx.uiSession.adapter.current.getSnapshot().key !== sessionId) captureScroll()
         panelCtx.uiWorkspace.openSession(sessionId as SessionId)
         navigation.open()
       },
@@ -461,4 +584,3 @@ export async function apply(ctx: Context): Promise<void> {
     }, AicraftIcon))
   })
 }
-// END_METHOD_apply

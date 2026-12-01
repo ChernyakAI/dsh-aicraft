@@ -8,3 +8,4 @@ export * from './project-settings/types.ts';
 export * from './step-execution/types.ts';
 export * from './task-management/types.ts';
 export * from './work-materials/types.ts';
+export type { BundledEdtMcpSkill, McpActionResult, McpPanelSnapshot, McpProfileAction, McpProfileRow, McpProfileView } from './dsh-integration/mcp-profile-data.ts';

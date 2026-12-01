@@ -1,8 +1,12 @@
+/**
+ * FILE: plugin/tsdown.config.ts
+ * DESCRIPTION: Configure the standalone server bundle and native DSH dependencies
+ */
 import { defineConfig } from 'tsdown'
 
 /** Build the standalone server plugin while keeping DSH services external. */
 export default defineConfig({
-  entry: { index: './.build/host/index.js' },
+  entry: { index: './.build/host/index.js', 'edt-mcp-context': './.build/host/dsh-integration/edt-mcp-context.js' },
   outDir: 'lib',
   format: 'esm',
   fixedExtension: false,

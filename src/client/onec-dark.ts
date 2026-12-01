@@ -91,6 +91,7 @@ export const oneCDark: ThemeDefinition = {
     '--dsw-static-deepseek-500': '#98844a',
     '--aicraft-text-primary': '#99958f', '--aicraft-text-secondary': '#8b8882', '--aicraft-text-tertiary': '#78756e',
     '--aicraft-error': '#e07e7e', '--aicraft-success': '#8ead7c',
+    '--aicraft-settings-switch-on': '#607258',
     '--aicraft-warning': '#e0c47e', '--aicraft-pending': '#8f8876', '--aicraft-accent': '#a08b50',
     '--aicraft-muted': '#808080', '--aicraft-branch': '#ba7b7b',
     '--aicraft-border': '#555555', '--aicraft-border-subtle': '#343331',

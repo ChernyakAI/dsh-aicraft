@@ -36,8 +36,9 @@ export declare function diagnosticFailure(error: unknown, seen?: WeakSet<object>
 /**
  * START_METHOD_diagnosticOperation
  * Observe a real operation, preserving its exact result and thrown error.
+ * For classified results, the owner records input acceptance at the validation boundary.
  */
-export declare function diagnosticOperation<T>(source: DiagnosticSource, identity: Partial<DiagnosticContext>, execute: () => Promise<T>): Promise<T>;
+export declare function diagnosticOperation<T>(source: DiagnosticSource, identity: Partial<DiagnosticContext>, execute: () => Promise<T>, classify?: (result: T) => 'operation.completed' | 'operation.rejected' | 'operation.failed'): Promise<T>;
 /**
  * START_METHOD_diagnosticStream
  * Keep stream operations in their originating context across next, return and cancellation.

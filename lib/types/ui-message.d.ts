@@ -4,10 +4,14 @@
  */
 import type { MessageParameters } from './ui-message-catalog.ts';
 /** A concrete message key and its original substitutions; no rendered locale is persisted. */
-export interface UiMessage {
+export interface UiMessagePart {
     key: string;
     params?: Record<string, string | number>;
     details?: string[];
+}
+/** An operation may report several independently established presentation facts. */
+export interface UiMessage extends UiMessagePart {
+    related?: UiMessagePart[];
 }
 type OwnedMessage = {
     [K in keyof MessageParameters]: {

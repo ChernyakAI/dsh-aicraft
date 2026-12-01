@@ -4,10 +4,12 @@
  */
 import { z } from 'zod'
 import type { UiMessage } from '../ui-message.ts'
-const uiMessageSchema = z.object({
+const uiMessagePartSchema = z.object({
   key: z.string(), params: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
   details: z.array(z.string()).optional(),
-}).transform(value => value as UiMessage)
+})
+const uiMessageSchema = uiMessagePartSchema.extend({ related: z.array(uiMessagePartSchema).optional() })
+  .transform(value => value as UiMessage)
 /**
  * Validate the caller-supplied attempt identifier before lookup or publication.
  */
@@ -20,6 +22,9 @@ export const modelAssignmentSchema = z.object({
   model: z.string().trim().min(1),
   reasoningEffort: z.string().trim().min(1).nullable().default(null),
 })
+
+const dispatchReasonCodeSchema = z.enum(['invalid-input', 'access-denied', 'not-found', 'state-conflict',
+  'version-conflict', 'dependency-unavailable'])
 
 /**
  * Durable execution records; old task files may have no runs yet.
@@ -36,7 +41,7 @@ export const runSchema = z.object({
   callerSessionId: z.string().nullable().optional(),
   request: z.object({ stepId: z.string(), modelOverride: z.object({ provider: z.string(), model: z.string(),
     reasoningEffort: z.string().nullable() }).nullable() }).optional(),
-  dispatch: z.object({ phase: z.enum(['registered', 'submitting', 'accepted', 'rejected']), messageId: z.string().nullable(), reason: z.string().nullable(), reasonMessage: uiMessageSchema.optional() }).optional(),
+  dispatch: z.object({ phase: z.enum(['registered', 'submitting', 'accepted', 'rejected']), messageId: z.string().nullable(), reason: z.string().nullable(), reasonCode: dispatchReasonCodeSchema.optional(), reasonMessage: uiMessageSchema.optional() }).optional(),
   initialTurn: z.object({ turn: z.number().int().nonnegative().nullable(), messageId: z.string().nullable() }).optional(),
   promptVersion: z.string().optional(),
   promptSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),

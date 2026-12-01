@@ -31,9 +31,9 @@ export function mountPanelNavigation(sidebar: Pick<ISidebarRight, 'mounted' | 'o
   }
   const unsubscribe = sidebar.mounted.subscribe(() => { shown = undefined; reveal() })
   return {
-    /** Explicit opening resumes restoration after a manual hide. @backlink INTEGRATION-1 */
+    /** Explicit opening resumes restoration after a manual hide.*/
     open() { suspended = false; wanted = true; reveal() },
-    /** Ignore outgoing containers and distinguish a native open from an arriving visible tab. @backlink INTEGRATION-1 */
+    /** Ignore outgoing containers and distinguish a native open from an arriving visible tab.*/
     visibility(session: SessionId | undefined, visible: boolean, opened = false) {
       if (disposed || session === undefined || session !== sidebar.mounted.getSnapshot()) return
       if (visible) {
@@ -42,12 +42,12 @@ export function mountPanelNavigation(sidebar: Pick<ISidebarRight, 'mounted' | 'o
         if (!suspended || opened) { suspended = false; wanted = true }
       } else if (shown === session) { shown = undefined; suspended = true; wanted = false; cancel() }
     },
-    /** An explicit tab close cancels a reveal even before its first render. @backlink INTEGRATION-1 */
+    /** An explicit tab close cancels a reveal even before its first render.*/
     close(session: SessionId) {
       if (session !== sidebar.mounted.getSnapshot()) return
       shown = undefined; suspended = true; wanted = false; cancel()
     },
-    /** Release the connection's observation and deferred work. @backlink DEC-9 */
+    /** Release the connection's observation and deferred work.*/
     dispose() { disposed = true; cancel(); unsubscribe() },
   }
 }

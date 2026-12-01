@@ -39,11 +39,19 @@ Shared sections of a new input prompt use the demo process language. Manual and 
 
 ## Data, Git, and usage statistics
 
-Task settings, requirements, states, and artifacts are stored in the `.aicraft/` directory of your project. You can track them in Git alongside the source code. The plugin does not create branches, commit, or merge changes. If the current branch differs from the branch where the task was created, a warning showing both branch names appears below the task list.
+Task settings, requirements, states, and artifacts are stored in the `.aicraft/` directory of your project. You can track them in Git alongside the source code. The plugin does not create branches, commit, or merge changes. The bottom panel shows the project and task paths and Git branches.
 
 Only one open task is allowed in the current project state. Use separate branches or working directories for parallel tasks. If a merge leaves several tasks open, commands that modify data are blocked; return to the required task's branch or reconcile the task states.
 
-The panel updates in response to events. Use **Refresh task** to reload data if needed. Usage statistics update after execution finishes. **Cost** sums available estimates for supported DeepSeek models only; local and other models are not included. Estimates use rates embedded in the plugin. Prices are not updated online. See **Details** and **Detailed usage** for more information.
+The panel updates automatically. Use **Refresh task** if needed. Usage statistics update after execution finishes; open **Detailed usage** for details.
+
+## Working via EDT-MCP
+
+Open DSH settings → AICraft → **Integrations**. Turn on **Connect tools for 1C** and add the MCP connections you need. Turn on **Use the preconfigured preset** for its general instruction and packaged skills. Projects in the current DSH profile share these settings. DSH stores the tokens.
+
+If you already use your own instructions and skills, you can turn off **Use the preconfigured preset**; MCP connections remain available.
+
+To replace individual preset skills instead, keep the preset enabled and place skills with the same names in the standard DeepSeek Harness directories. DSH selects them according to its [standard skill priority order](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/packages/skill/skill-filesystem/README.md#roots-and-priority).
 
 ## Task coordinator
 <a id="coordinator"></a>

@@ -8,7 +8,7 @@ import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import { join } from 'node:path'
 import { readRulesAndRole } from '../project-settings/rules.ts'
-import { readTaskSnapshot,readTaskState } from '../task-management/queries.ts'
+import { readTaskSnapshot,readTaskState,taskSnapshotRefusal } from '../task-management/queries.ts'
 import { AMBIGUOUS_TASKS_MESSAGE } from '../task-management/types.ts'
 import { hasKnowledgeMaterials } from '../work-materials/artifact-files.ts'
 import { readMaterial,targetFor } from '../work-materials/materials.ts'
@@ -100,6 +100,11 @@ export async function inputPrompt(
 ): Promise<string> {
   const snapshot = await readTaskSnapshot(fs, cwd, signal)
   if (snapshot.kind === 'ambiguous') throw withUiMessage(new OperationRefusal('state-conflict', AMBIGUOUS_TASKS_MESSAGE), ownMessage({ key: 'ambiguousTasks' }))
+  if (previewVersion !== undefined && snapshot.kind === 'invalid'
+    && snapshot.openTasks.length > 1 && snapshot.openTasks.some(task => task.processName === null)) {
+    const cause = taskSnapshotRefusal(snapshot)!
+    throw new OperationRefusal('state-conflict', cause.message, { cause })
+  }
   if (snapshot.kind === 'invalid' || !snapshot.allTasks.some(task => task.id === taskId)) throw withUiMessage(new OperationRefusal('state-conflict', 'Task is missing or invalid'), ownMessage({ key: 'reasonTaskIsMissingOrInvalid' }))
   const state = await readTaskState(fs, cwd, taskId, signal)
   const step = state.process.steps.find(item => item.id === stepId)

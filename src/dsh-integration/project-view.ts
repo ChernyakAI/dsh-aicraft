@@ -2,7 +2,7 @@
  * FILE: plugin/src/dsh-integration/project-view.ts
  * DESCRIPTION: Compose project readiness, task data, history and material counts
  */
-import { messageOf, externalMessage } from '../ui-message.ts'
+import { messageOf, externalMessage, ownMessage } from '../ui-message.ts'
 import { diagnosticOperation } from './diagnostics.ts'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import type Subprocess from '@deepseek-ai/dsh-subprocess'
@@ -61,23 +61,26 @@ export async function readTaskView(fs: FileSystem, cwd: string, signal: AbortSig
   const snapshot = await readTaskSnapshot(fs, cwd, signal, false)
   const allTasks: TaskView[] = []
   const issues = snapshot.issues.map(issue => issue.message)
-  const issueMessages = snapshot.issues.map(issue => issue.uiMessage ?? externalMessage('invalidTaskState', issue.message))
+  const issueMessages = snapshot.issues.map(issue => issue.uiMessage)
   for (const task of snapshot.allTasks) {
+    const path = `.aicraft/tasks/${task.id}/runs.json`
+    let runs: TaskView['runs'] = null
     try {
-      const runs = await readRuns(fs, cwd, task.id, signal)
-      const steps = await Promise.all(task.steps.map(async step => ({
-        ...step, ...await artifactSummary(fs, cwd, `.aicraft/tasks/${task.id}/${step.id}`, signal),
-      })))
-      allTasks.push({ ...task, runs, steps })
+      runs = await readRuns(fs, cwd, task.id, signal)
     } catch (error) {
       signal.throwIfAborted()
-      issues.push(`.aicraft/tasks/${task.id}/state.json: ${error instanceof Error ? error.message : String(error)}`)
+      issues.push(`${path}: ${error instanceof Error ? error.message : String(error)}`)
       const descriptor = messageOf(error)
-      const path = `.aicraft/tasks/${task.id}/state.json`
-      issueMessages.push(descriptor ? { ...descriptor, details: [path, ...(descriptor.details ?? [])] }
-        : { key: 'taskReadFailed', params: { path }, details: [error instanceof Error ? error.message : String(error)] })
+      const heading = ownMessage({ key: 'runHistoryReadFailed', params: { path } })
+      issueMessages.push(descriptor ? { ...heading, related: [descriptor] }
+        : { ...heading, details: [error instanceof Error ? error.message : String(error)] })
     }
+    const steps = await Promise.all(task.steps.map(async step => ({
+      ...step, ...await artifactSummary(fs, cwd, `.aicraft/tasks/${task.id}/${step.id}`, signal),
+    })))
+    allTasks.push({ ...task, runs, steps })
   }
   const tasks = allTasks.filter(task => task.status === 'open')
-  return { kind: issues.length ? 'invalid' : tasks.length === 0 ? 'empty' : tasks.length === 1 ? 'task' : 'ambiguous', tasks: issues.length ? [] : tasks, allTasks, issues, issueMessages }
+  return { kind: issues.length ? 'invalid' : snapshot.kind, ambiguous: snapshot.openTasks.length > 1,
+    tasks: issues.length ? [] : tasks, allTasks, issues, issueMessages }
 }

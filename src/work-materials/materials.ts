@@ -2,14 +2,12 @@
  * FILE: plugin/src/work-materials/materials.ts
  * DESCRIPTION: List, read and version-save permitted project documents
  */
-import { validate } from '../validation.ts'
 import { ownMessage, withUiMessage, messageOf, externalMessage } from '../ui-message.ts'
 import { diagnosticAccepted, diagnosticOperation, diagnosticPublication, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import type { FileSystem,FsVersion } from '@deepseek-ai/dsh-fs'
 import { join } from 'node:path'
-import { assertProjectWritable,readTaskState } from '../task-management/queries.ts'
-import { stateSchema } from '../task-management/schemas.ts'
+import { assertProjectWritable,readSavedTaskState,readTaskProcess } from '../task-management/queries.ts'
 import type { MaterialDocument,MaterialFile,MaterialGroup } from '../types.ts'
 import type { MutationProgress } from '../step-execution/types.ts'
 import { OperationRefusal } from '../step-execution/application/observe-run.ts'
@@ -20,7 +18,7 @@ const MAX_BYTES = 2 * 1024 * 1024
 
 /**
  * START_METHOD_listMaterials
- * List task and project documents without reading their contents or requiring a chat.
+ * List the request and project knowledge independently of the process used for step groups.
  */
 export async function listMaterials(fs: FileSystem, cwd: string, taskId: string | null, signal: AbortSignal): Promise<MaterialGroup[]> {
   return diagnosticOperation({ path: 'src/work-materials/materials.ts', method: 'listMaterials' }, { projectPath: cwd, taskId: taskId }, async () => {
@@ -39,14 +37,19 @@ export async function listMaterials(fs: FileSystem, cwd: string, taskId: string 
       if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(taskId)) throw diagnosticRejection(withUiMessage(new Error('Invalid task identifier'), ownMessage({ key: 'reasonInvalidTaskIdentifier' })))
       const base = `.aicraft/tasks/${taskId}`
       await targetFor(fs, cwd, base, signal)
-      for (const name of ['state.json', 'request.md', 'process.json', 'runs.json']) await targetFor(fs, cwd, `${base}/${name}`, signal)
-      const stateTarget = await targetFor(fs, cwd, `${base}/state.json`, signal)
-      const state = validate(stateSchema, JSON.parse(await fs.readText(stateTarget, signal)))
-      const savedProcess = await fs.stat(await targetFor(fs, cwd, `${base}/process.json`, signal), signal)
-      if (!savedProcess) await targetFor(fs, cwd, `.aicraft/config/processes/${state.taskType}.jsonc`, signal)
-      const task = await readTaskState(fs, cwd, taskId, signal)
+      const state = await readSavedTaskState(fs, cwd, taskId, signal)
       await group('request', 'Постановка', `${base}/request.md`, base)
-      for (const step of task.process.steps) {
+      let process
+      try {
+        process = await readTaskProcess(fs, cwd, state, signal)
+      } catch (error) {
+        signal.throwIfAborted()
+        if (state.status !== 'open') throw error
+        groups.push({ id: 'steps', title: 'Артефакты этапа', titleMessage: { key: 'stageMaterials' }, files: [],
+          issue: error instanceof Error ? error.message : String(error),
+          issueMessage: messageOf(error) ?? externalMessage('materialsReadFailed', error) })
+      }
+      for (const step of process?.steps ?? []) {
         const prefix = `${base}/${step.id}`
         await group(`step:${step.id}`, step.title, prefix, prefix)
       }

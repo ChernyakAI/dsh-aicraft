@@ -7,5 +7,5 @@
     "rootDir": "src",
     "outDir": ".build/host"
   },
-  "include": ["src/index.ts"]
+  "include": ["src/index.ts", "src/dsh-integration/edt-mcp-context.ts"]
 }

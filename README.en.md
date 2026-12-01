@@ -4,7 +4,7 @@
 
 A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin for configuring agent workflows for different types of tasks. For each process, you define the steps, roles, instructions, and executor models.
 
-When creating a task, you select a suitable process. AICraft helps you follow its steps: launch executors, review results, and keep work artifacts.
+When creating a task, you select a suitable process with sequential stages. AICraft helps launch executors, review results and save each stage’s artifacts as project files.
 
 ## Features
 
@@ -12,9 +12,9 @@ When creating a task, you select a suitable process. AICraft helps you follow it
 - Project rules, role instructions, and editable step prompts.
 - Agent task coordination: launch executors, review results and move between stages.
 - Model selection for each step or individual run, with separate executor chats.
-- Artifacts, run history, execution time, and task expenses (DeepSeek models only).
-- Complete, skip, and repeat steps; finish and reopen tasks.
+- Artifacts and run history. Task and chat statistics: time, tokens and response speed. Optional cost estimates are available only for usage through the official DeepSeek API.
 - Collaboration through Git: settings and task data are stored in project files.
+- For 1C:Enterprise 8 developers: additional MCP connection settings and an optional preset with packaged skills.
 
 ![AICraft interface: task steps and executor chats](assets/aicraft.png)
 
@@ -35,10 +35,11 @@ When creating a task, you select a suitable process. AICraft helps you follow it
 
 Requires [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) **>=0.2.2-rc.5**. Choose an installation method:
 
-- **Discover** — add the AICraft index source, find the plugin and click **Install**.
+- **Discover** — add the AICraft catalog, find the plugin and click **Install** for the suggested compatible version. New releases install from npm.
+- **npm** — enter `dsh-aicraft` in **Plugins → Add plugin**. Use `dsh-aicraft@<version>` for a specific release.
 - **GitHub Releases** — download the `.tgz` from [Releases](https://github.com/ChernyakAI/dsh-aicraft/releases) and install it through **Plugins → Add plugin**.
 
-Fully quit and restart DSH, then open **AICraft** in the sidebar. Both methods provide a ready plugin; no build is required.
+Fully quit and restart DSH, then open **AICraft** in the sidebar. All methods provide a ready plugin; no build is required.
 
 [More about installing, updating and uninstalling.](docs/install.en.md)
 

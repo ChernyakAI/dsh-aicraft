@@ -5,13 +5,15 @@ import type {
   TypertRemoteInfo,
   TypertRemoteMethod,
 } from '@deepseek-ai/dsh-typert-protocol'
-import type { CreateTaskRequest, ExecutionStatistics, InitializeProjectRequest, MaterialDocument, MaterialGroup, MessageRef, OperationResult, ProcessDefinition, ProcessDocument, ProcessTemplateLanguage, ProjectChange, ProjectPresence, ProjectSettings, ProjectView, RoleDocument, RunModel, RunObservation, TaskChangeConfirmation, TaskCreationConfirmation, TaskSnapshot } from 'dsh-aicraft/types'
+import type { BundledEdtMcpSkill, CreateTaskRequest, ExecutionStatistics, InitializeProjectRequest, MaterialDocument, MaterialGroup, McpPanelSnapshot, McpProfileAction, McpProfileView, MessageRef, OperationResult, ProcessDefinition, ProcessDocument, ProcessTemplateLanguage, ProjectChange, ProjectPresence, ProjectSettings, ProjectView, RoleDocument, RunModel, RunObservation, TariffStatus, TaskChangeConfirmation, TaskCreationConfirmation, TaskSnapshot } from 'dsh-aicraft/types'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertRemoteNamespace$61696372616674 {
+    changeMcpProfile: (action: McpProfileAction) => Promise<RemoteResult<McpProfileView>>
     changes: (workspaceId: string, taskId: string | null, signal?: AbortSignal) => RemoteStreamHandle<ProjectChange, never>
     closeTask: (workspaceId: string, taskId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
     completeStep: (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
+    costStatus: (signal?: AbortSignal) => Promise<RemoteResult<TariffStatus>>
     createTask: (workspaceId: string, request: CreateTaskRequest, signal?: AbortSignal) => Promise<RemoteResult<TaskCreationConfirmation>>
     defaultStepPrompt: (workspaceId: string, taskId: string, stepId: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
     deleteRole: (workspaceId: string, id: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<void>>
@@ -19,10 +21,13 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     goToStep: (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
     material: (workspaceId: string, path: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
     materials: (workspaceId: string, taskId: string | null, signal?: AbortSignal) => Promise<RemoteResult<MaterialGroup[]>>
+    mcpPanelChanges: (signal?: AbortSignal) => RemoteStreamHandle<McpPanelSnapshot, never>
     prepare: (workspaceId: string, request: InitializeProjectRequest, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
     project: (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
     projectRules: (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
     projects: (signal?: AbortSignal) => Promise<RemoteResult<ProjectPresence[]>>
+    readEdtMcpSkills: () => Promise<RemoteResult<BundledEdtMcpSkill[]>>
+    readMcpProfile: (actionId?: string) => Promise<RemoteResult<McpProfileView>>
     reopenTask: (workspaceId: string, taskId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
     returnStep: (workspaceId: string, taskId: string, fromStepId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
     run: (workspaceId: string, taskId: string, runId: string | null, attemptId: string | null, expectedWorkspaceId: string | null, messageRef: MessageRef | null, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<RunObservation>>>
@@ -33,15 +38,17 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     settings: (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectSettings>>
     skipStep: (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
     startStep: (workspaceId: string, taskId: string, stepId: string, model: RunModel | null, attemptId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<RunObservation>>>
-    statistics: (workspaceId: string, taskId: string, sessionId: string | null, signal?: AbortSignal) => Promise<RemoteResult<ExecutionStatistics>>
+    statistics: (workspaceId: string, taskId: string, sessionId: string | null, includeCost: boolean | undefined, signal?: AbortSignal) => Promise<RemoteResult<ExecutionStatistics>>
     status: () => Promise<RemoteResult<string>>
     stepPrompt: (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<string>>
     task: (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<TaskSnapshot>>
   }
   interface TypertRemoteMap {
+    'aicraft/changeMcpProfile': (action: McpProfileAction) => Promise<RemoteResult<McpProfileView>>
     'aicraft/changes': (workspaceId: string, taskId: string | null, signal?: AbortSignal) => RemoteStreamHandle<ProjectChange, never>
     'aicraft/closeTask': (workspaceId: string, taskId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
     'aicraft/completeStep': (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
+    'aicraft/costStatus': (signal?: AbortSignal) => Promise<RemoteResult<TariffStatus>>
     'aicraft/createTask': (workspaceId: string, request: CreateTaskRequest, signal?: AbortSignal) => Promise<RemoteResult<TaskCreationConfirmation>>
     'aicraft/defaultStepPrompt': (workspaceId: string, taskId: string, stepId: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
     'aicraft/deleteRole': (workspaceId: string, id: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<void>>
@@ -49,10 +56,13 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'aicraft/goToStep': (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
     'aicraft/material': (workspaceId: string, path: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
     'aicraft/materials': (workspaceId: string, taskId: string | null, signal?: AbortSignal) => Promise<RemoteResult<MaterialGroup[]>>
+    'aicraft/mcpPanelChanges': (signal?: AbortSignal) => RemoteStreamHandle<McpPanelSnapshot, never>
     'aicraft/prepare': (workspaceId: string, request: InitializeProjectRequest, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
     'aicraft/project': (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
     'aicraft/projectRules': (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
     'aicraft/projects': (signal?: AbortSignal) => Promise<RemoteResult<ProjectPresence[]>>
+    'aicraft/readEdtMcpSkills': () => Promise<RemoteResult<BundledEdtMcpSkill[]>>
+    'aicraft/readMcpProfile': (actionId?: string) => Promise<RemoteResult<McpProfileView>>
     'aicraft/reopenTask': (workspaceId: string, taskId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
     'aicraft/returnStep': (workspaceId: string, taskId: string, fromStepId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
     'aicraft/run': (workspaceId: string, taskId: string, runId: string | null, attemptId: string | null, expectedWorkspaceId: string | null, messageRef: MessageRef | null, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<RunObservation>>>
@@ -63,7 +73,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'aicraft/settings': (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectSettings>>
     'aicraft/skipStep': (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
     'aicraft/startStep': (workspaceId: string, taskId: string, stepId: string, model: RunModel | null, attemptId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<RunObservation>>>
-    'aicraft/statistics': (workspaceId: string, taskId: string, sessionId: string | null, signal?: AbortSignal) => Promise<RemoteResult<ExecutionStatistics>>
+    'aicraft/statistics': (workspaceId: string, taskId: string, sessionId: string | null, includeCost: boolean | undefined, signal?: AbortSignal) => Promise<RemoteResult<ExecutionStatistics>>
     'aicraft/status': () => Promise<RemoteResult<string>>
     'aicraft/stepPrompt': (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<string>>
     'aicraft/task': (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<TaskSnapshot>>
@@ -74,9 +84,11 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 }
 
 export declare const TYPERT_REMOTE: TypertRemoteInfo<{
+  readonly 'aicraft/changeMcpProfile': TypertRemoteMethod<{ readonly 'action': McpProfileAction }, McpProfileView>
   readonly 'aicraft/changes': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string | null }, ProjectChange, 'stream'>
   readonly 'aicraft/closeTask': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string }, OperationResult<TaskChangeConfirmation>>
   readonly 'aicraft/completeStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'stepId': string }, OperationResult<TaskChangeConfirmation>>
+  readonly 'aicraft/costStatus': TypertRemoteMethod<{  }, TariffStatus>
   readonly 'aicraft/createTask': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'request': CreateTaskRequest }, TaskCreationConfirmation>
   readonly 'aicraft/defaultStepPrompt': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'stepId': string; readonly 'version': string }, MaterialDocument>
   readonly 'aicraft/deleteRole': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'id': string; readonly 'version': string }, void>
@@ -84,10 +96,13 @@ export declare const TYPERT_REMOTE: TypertRemoteInfo<{
   readonly 'aicraft/goToStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'stepId': string }, OperationResult<TaskChangeConfirmation>>
   readonly 'aicraft/material': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'path': string }, MaterialDocument>
   readonly 'aicraft/materials': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string | null }, MaterialGroup[]>
+  readonly 'aicraft/mcpPanelChanges': TypertRemoteMethod<{  }, McpPanelSnapshot, 'stream'>
   readonly 'aicraft/prepare': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'request': InitializeProjectRequest }, ProjectView>
   readonly 'aicraft/project': TypertRemoteMethod<{ readonly 'workspaceId': string }, ProjectView>
   readonly 'aicraft/projectRules': TypertRemoteMethod<{ readonly 'workspaceId': string }, MaterialDocument>
   readonly 'aicraft/projects': TypertRemoteMethod<{  }, ProjectPresence[]>
+  readonly 'aicraft/readEdtMcpSkills': TypertRemoteMethod<{  }, BundledEdtMcpSkill[]>
+  readonly 'aicraft/readMcpProfile': TypertRemoteMethod<{ readonly 'actionId'?: string }, McpProfileView>
   readonly 'aicraft/reopenTask': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string }, OperationResult<TaskChangeConfirmation>>
   readonly 'aicraft/returnStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'fromStepId': string; readonly 'stepId': string }, OperationResult<TaskChangeConfirmation>>
   readonly 'aicraft/run': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'runId': string | null; readonly 'attemptId': string | null; readonly 'expectedWorkspaceId': string | null; readonly 'messageRef': MessageRef | null }, OperationResult<RunObservation>>
@@ -98,7 +113,7 @@ export declare const TYPERT_REMOTE: TypertRemoteInfo<{
   readonly 'aicraft/settings': TypertRemoteMethod<{ readonly 'workspaceId': string }, ProjectSettings>
   readonly 'aicraft/skipStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'stepId': string }, OperationResult<TaskChangeConfirmation>>
   readonly 'aicraft/startStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'stepId': string; readonly 'model': RunModel | null; readonly 'attemptId': string }, OperationResult<RunObservation>>
-  readonly 'aicraft/statistics': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'sessionId': string | null }, ExecutionStatistics>
+  readonly 'aicraft/statistics': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'sessionId': string | null; readonly 'includeCost'?: boolean | undefined }, ExecutionStatistics>
   readonly 'aicraft/status': TypertRemoteMethod<{  }, string>
   readonly 'aicraft/stepPrompt': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'stepId': string }, string>
   readonly 'aicraft/task': TypertRemoteMethod<{ readonly 'workspaceId': string }, TaskSnapshot>

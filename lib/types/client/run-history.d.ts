@@ -3,14 +3,13 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { SessionActivity, TaskView } from 'dsh-aicraft/types';
 import { type ReactNode } from 'react';
-/** Latest executor chats first, with native opening and confirmed panel cancellation.
+/** Render a collapsible task journal with retained capacity and native conversation actions.
  */
-export declare function RunHistory({ readOnly, task, workspaceId, statistics, active, sessionActivity, archivedSessionIds, t, openExecutor, stopGenerating, archiveChat, observeRun }: {
+export declare function RunHistory({ readOnly, hidden, task, workspaceId, sessionActivity, archivedSessionIds, t, openExecutor, stopGenerating, archiveChat, observeRun }: {
     readOnly: boolean;
+    hidden: boolean;
     task: TaskView;
     workspaceId: string;
-    statistics: PanelFace['statistics'];
-    active: boolean;
     sessionActivity: Record<string, SessionActivity & {
         completed: string;
     }>;

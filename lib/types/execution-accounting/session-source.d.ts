@@ -1,8 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis';
-import { type AccountingState } from './accounting.ts';
+import { type AccountingState, type CostState } from './accounting.ts';
 export interface StatisticsPacket {
     state: AccountingState;
-    stats: Record<string, unknown>;
+    cost?: CostState;
     catalog: unknown;
     live: boolean;
 }
@@ -33,11 +33,19 @@ export declare class SessionSource {
     /** Resolve metadata from the provider's own Loader tree and verify the loaded module identity. */
     private compatible;
     private select;
+    /**
+     * START_METHOD_SessionSource.packet
+     * Read detached values synchronously from one Session cut; only the money boundary can fail independently.
+     */
     private packet;
-    /** Prepare and fold from zero; persistent DSH checkpoints cannot identify a replaced physical file. */
+    /**
+     * Prepare a file revision and read selected folds without persistent checkpoints.
+     */
     private direct;
-    /** Read or validate a compact packet with one shared retry budget for source and physical changes. */
-    read(cwd: string, value: string, signal: AbortSignal, cached?: CachedPacket): Promise<{
+    /**
+     * Read or validate a compact packet with one shared retry budget for source and physical changes.
+     */
+    read(cwd: string, value: string, signal: AbortSignal, cached?: CachedPacket, includeCost?: () => boolean): Promise<{
         packet: StatisticsPacket | null;
         stamp?: Stamp;
     }>;

@@ -2,9 +2,8 @@
  * FILE: plugin/src/execution-accounting/statistics.ts
  * DESCRIPTION: Track executor accounting and serve derived statistics
  */
-import type { UiMessage } from '../ui-message.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
-import { diagnosticPublication, diagnosticOperation, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
+import { diagnosticEvent, diagnosticPublication, diagnosticOperation, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
@@ -16,14 +15,15 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { readRuns } from '../step-execution/history.ts'
 import { readTaskState } from '../task-management/queries.ts'
-import type { ExecutionStatistics,StatisticsBucket } from '../types.ts'
+import type { ExecutionStatistics } from '../types.ts'
 import { readMaterial,targetFor } from '../work-materials/materials.ts'
-import { accountingProjection,addTotals,intervalUnion,record,zeroTotals, type AccountingState } from './accounting.ts'
+import { accountingProjection, costProjection, record, type AccountingState } from './accounting.ts'
 
 const trackingSchema=z.object({ version:z.literal(1),sessions:z.array(z.object({ id:z.string(),children:z.array(z.object({
   id:z.string(),local:z.boolean(),provider:z.string() })) })) })
 type Tracking = z.infer<typeof trackingSchema>
 
+import { aggregateStatistics, type SessionContribution } from './aggregate.ts'
 import { SessionSource, type CachedPacket } from './session-source.ts'
 
 /** Host-owned persisted folds and bounded query admission, independent of panel rendering. */
@@ -32,11 +32,17 @@ export class StatisticsController {
   private readonly attached=new WeakSet<Agent>()
   private readonly packets=new Map<string,CachedPacket>()
   private readonly source:SessionSource
+  private releaseCost: (() => Promise<void>) | undefined
+  private costReady = false
+  private costTransition = Promise.resolve()
+  private costEnabled = false
+  private costGeneration = 0
   private readers=0
   private readonly waiting:Array<()=>void>=[]
   constructor(private readonly ctx:Context,private readonly lockWaitMs=10000){
     this.source=new SessionSource(ctx)
     this.ready=ctx.sessionProjections.register(accountingProjection)
+    ctx.effect(() => () => this.setCostEnabled(false), 'aicraft: release cost projection')
     ctx.on('agent/disposed',({ agent })=>{
       this.attached.delete(agent)
     })
@@ -63,6 +69,50 @@ export class StatisticsController {
       if(saved.sessions.some(item=>item.id===agent.session.id)||projection.stateOf(agent.session).tracked)await this.track(agent)
     })
   }
+  /**
+   * START_METHOD_StatisticsController.setCostEnabled
+   * Apply the profile choice and release registrations before a subsequent event can drive them.
+   */
+  setCostEnabled(enabled: boolean): Promise<void> {
+    return diagnosticOperation({ path: 'src/execution-accounting/statistics.ts', method: 'StatisticsController.setCostEnabled' }, {}, async () => {
+      if (enabled === this.costEnabled) return
+      this.costEnabled = enabled
+      const generation = ++this.costGeneration
+      this.packets.clear()
+      diagnosticEvent('accounting.cost.preference', { enabled, generation })
+      const release = this.releaseCost
+      this.releaseCost = undefined
+      this.costReady = false
+      const released = release?.()
+      if (release) diagnosticEvent('accounting.cost.detached', { generation })
+      this.costTransition = this.costTransition.catch(() => {}).then(async () => {
+        await released
+        if (!enabled || generation !== this.costGeneration) return
+        const registration = this.ctx.sessionProjections.register(costProjection)
+        // DSH rc.5 installs synchronously and exposes the release on the callable thenable.
+        // Retain it immediately so a disable during handoff can stop the fold synchronously.
+        this.releaseCost = registration as typeof registration & (() => Promise<void>)
+        await registration
+        if (generation !== this.costGeneration) return
+        this.costReady = true
+        diagnosticEvent('accounting.cost.attached', { generation })
+      }).catch(async (error) => {
+        if (generation === this.costGeneration && this.releaseCost) {
+          const dispose = this.releaseCost
+          this.releaseCost = undefined
+          await dispose()
+        }
+        diagnosticEvent('accounting.cost.transition-failed', { generation })
+        throw error
+      })
+      await this.costTransition
+    })
+  }
+  // END_METHOD_StatisticsController.setCostEnabled
+
+  /** Give the tariff service the same choice and generation as task statistics.*/
+  get costChoice() { return { enabled: this.costEnabled, generation: this.costGeneration } }
+
   /** Keep project accounting metadata separate from session logs. */
   private async tracking(cwd:string,update?:(value:Tracking)=>void):Promise<Tracking>{
     return diagnosticOperation({ path: 'src/execution-accounting/statistics.ts' }, { projectPath: cwd }, async () => {
@@ -108,83 +158,84 @@ export class StatisticsController {
    * START_METHOD_StatisticsController.read
    * Validate the requested root; retain saved descendants even when their parent packet is unavailable.
    */
-  async read(cwd:string,taskId:string,sessionId:string|null,signal:AbortSignal):Promise<ExecutionStatistics>{
+  async read(cwd:string,taskId:string,sessionId:string|null,signal:AbortSignal, includeCost = true):Promise<ExecutionStatistics>{
     return diagnosticOperation({ path: 'src/execution-accounting/statistics.ts', method: 'StatisticsController.read' }, { projectPath: cwd, taskId: taskId, sessionId: sessionId }, async () => {
+      const generation = this.costGeneration
+      const wantsCost = includeCost && this.costEnabled
       await this.ready
+      if (wantsCost && generation === this.costGeneration) {
+        // Registration has its own diagnostic operation. A failure there leaves base accounting usable.
+        await this.costTransition.catch(() => {})
+        signal.throwIfAborted()
+      }
+      const currentCost = () => wantsCost && generation === this.costGeneration && this.costReady
       if(!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(taskId))throw diagnosticRejection(withUiMessage(new Error('Invalid task identifier'), ownMessage({ key: 'reasonInvalidTaskIdentifier' })))
       await readTaskState(this.ctx.fs,cwd,taskId,signal)
       const task={ runs:await readRuns(this.ctx.fs,cwd,taskId,signal) }
-      const roots=[...new Set(task.runs.filter(run=>sessionId===null||run.sessionId===sessionId).sort((a,b)=>
-        Date.parse(b.startedAt)-Date.parse(a.startedAt)).map(run=>run.sessionId))]
+      const ordered=task.runs.map((run,index)=>({ run,number:index+1 }))
+        .filter(({ run })=>sessionId===null||run.sessionId===sessionId)
+        .sort((a,b)=>Date.parse(b.run.startedAt)-Date.parse(a.run.startedAt)||b.number-a.number)
+      const selected=ordered.filter((item,index)=>ordered.findIndex(other=>other.run.sessionId===item.run.sessionId)===index)
+      const roots=selected.map(({ run })=>run.sessionId)
       if(sessionId!==null&&!roots.includes(sessionId))throw diagnosticRejection(withUiMessage(new Error('The session does not belong to this task'), ownMessage({ key: 'reasonTheSessionDoesNotBelongToThisTask' })))
       let tracking:Tracking={ version:1,sessions:[] }
       let trackingUnavailable=false
       try{tracking=await this.tracking(cwd)}catch{trackingUnavailable=true}
-      const rootSet=new Set(roots),visited=new Set<string>(),incomplete=new Set<string>(),intervals:Array<[number,number]>=[]
-      const buckets=new Map<string,StatisticsBucket>()
-      let totals=zeroTotals(),llmMs=0,toolMs=0,running=false,sessions=0,coverageIncomplete=false
-      const messages = new Map<string, UiMessage>()
-      const addIncomplete = (message: string, descriptor: UiMessage) => { incomplete.add(message); messages.set(message, descriptor) }
-      const missing=(message:string, descriptor:UiMessage)=>{coverageIncomplete=true;addIncomplete(message,descriptor)}
-      const stack=[...roots].reverse()
+      const values=new Map<string,SessionContribution>(),stack=[...roots].reverse()
       while(stack.length){
         signal.throwIfAborted()
         const id=stack.pop()!
-        if(visited.has(id))continue
-        visited.add(id)
+        if(values.has(id))continue
         let packet:Awaited<ReturnType<StatisticsController['observe']>>=null
-        try{packet=await this.observe(cwd,id,signal)}catch(error){if(signal.aborted)throw error}
+        try{packet=await this.observe(cwd,id,signal,generation,currentCost)}catch(error){if(signal.aborted)throw error}
+        signal.throwIfAborted()
         const saved=tracking.sessions.find(item=>item.id===id)
+        const value:SessionContribution={ state:packet?.state??null, cost: packet?.cost,live:packet?.live??false,children:[],reasons:[] }
+        values.set(id,value)
         const children=new Map<string,{ local:boolean }>()
-        if(!packet)missing('Some session statistics are unavailable.', { key: 'reasonSomeSessionStatisticsAreUnavailable' })
+        if(!packet)value.reasons.push({ key:'reasonSomeSessionStatisticsAreUnavailable' })
         else{
-          const { state,stats,live }=packet;sessions++;totals=addTotals(totals,state.totals)
-          for(const bucket of state.buckets){
-            const key=JSON.stringify([bucket.provider,bucket.model,bucket.period]),previous=buckets.get(key)
-            buckets.set(key,{ ...bucket,totals:previous?addTotals(previous.totals,bucket.totals):bucket.totals })
-          }
-          if(!state.tracked&&!saved)missing('Earlier subagent usage may be missing.', { key: 'reasonEarlierSubagentUsageMayBeMissing' })
-          if(trackingUnavailable)missing('Delegation accounting metadata is unavailable.', { key: 'reasonDelegationAccountingMetadataIsUnavailable' })
-          if(state.attempt||state.openSince!==null)running=true
-          if(rootSet.has(id)){
-            intervals.push(...state.intervals)
-            if(state.openSince!==null&&live)intervals.push([state.openSince,Date.now()])
-            if(typeof stats.llmMs==='number'&&typeof stats.toolMs==='number'){llmMs+=stats.llmMs;toolMs+=stats.toolMs}
-            else addIncomplete('Some timing data is unavailable.', { key: 'reasonSomeTimingDataIsUnavailable' })
-          }
-          for(const child of state.children)children.set(child.id,{ local:child.local })
+          if(!packet.state.tracked&&!saved)value.reasons.push({ key:'reasonEarlierSubagentUsageMayBeMissing' })
+          if(trackingUnavailable)value.reasons.push({ key:'reasonDelegationAccountingMetadataIsUnavailable' })
+          for(const child of packet.state.children)children.set(child.id,{ local:child.local })
+          if(!Array.isArray(packet.catalog))value.reasons.push({ key:'reasonSubagentDiscoveryIsUnavailable' })
+          else for(const item of packet.catalog){const child=record(item);if(typeof child.id==='string'&&!children.has(child.id))children.set(child.id,{ local:true })}
         }
-        // DATA-7 links remain available independently of the parent's projection and metrics.
         for(const child of saved?.children??[])children.set(child.id,{ local:child.local })
-        if(packet){
-          if(!Array.isArray(packet.catalog))missing('Subagent discovery is unavailable.', { key: 'reasonSubagentDiscoveryIsUnavailable' })
-          else for(const value of packet.catalog){const child=record(value);if(typeof child.id==='string'&&!children.has(child.id))children.set(child.id,{ local:true })}
-        }
-        for(const [child,info]of children){
-          if(info.local)stack.push(child)
-          else missing('External subagent usage is unavailable.', { key: 'reasonExternalSubagentUsageIsUnavailable' })
+        for(const [child,info] of children){
+          if(info.local){value.children.push(child);stack.push(child)}
+          else value.reasons.push({ key:'reasonExternalSubagentUsageIsUnavailable' })
         }
       }
-      if(totals.unknownUsage)addIncomplete('Some requests did not report complete token usage.', { key: 'reasonSomeRequestsDidNotReportCompleteTokenUsage' })
-      if(totals.unknownCache)addIncomplete('Some requests did not report cache details.', { key: 'reasonSomeRequestsDidNotReportCacheDetails' })
-      return { ...totals,buckets:[...buckets.values()],elapsedMs:intervalUnion(intervals),llmMs,toolMs,running,sessions,
-        coverageIncomplete,incomplete:[...incomplete],incompleteMessages:[...incomplete].map(line=>messages.get(line)!) }
+      const reachable=(root:string)=>{
+        const ids=new Set<string>(),pending=[root]
+        while(pending.length){const id=pending.pop()!;if(ids.has(id))continue;ids.add(id);pending.push(...values.get(id)!.children)}
+        return ids
+      }
+      const now=Date.now()
+      const costState = currentCost() ? 'enabled' : includeCost && this.costEnabled ? 'unavailable' : 'disabled'
+      const aggregate=aggregateStatistics(new Set(values.keys()),new Set(roots),values,now,costState)
+      return { ...aggregate,pricingGeneration:this.costGeneration,chats:sessionId!==null?[]:selected.map(({ run,number })=>({
+        sessionId:run.sessionId,run:{ id:run.id,stepId:run.stepId,number,startedAt:run.startedAt,status:run.status,model:run.model },
+        ...aggregateStatistics(reachable(run.sessionId),new Set([run.sessionId]),values,now,costState),
+      })) }
 
     })
   }
   // END_METHOD_StatisticsController.read
 
-  /** Keep one bounded LRU of completed folds; source validation never globally resolves a direct file. */
-  private async observe(cwd:string,id:string,signal:AbortSignal){
+  /** Keep completed folds in one bounded LRU. An incomplete money packet can be read again.*/
+  private async observe(cwd:string,id:string,signal:AbortSignal,generation = this.costGeneration,currentCost:()=>boolean = () => false){
     if(this.readers>=2)await new Promise<void>(resolve=>this.waiting.push(resolve))
     else this.readers++
-    const key=JSON.stringify([cwd,id])
+    const includeCost = currentCost()
+    const key=JSON.stringify([cwd,id,generation,includeCost])
     try{
       signal.throwIfAborted()
-      const result=await this.source.read(cwd,id,signal,this.packets.get(key))
+      const result=await this.source.read(cwd,id,signal,this.packets.get(key),currentCost)
       signal.throwIfAborted()
       this.packets.delete(key)
-      if(result.packet&&result.stamp){
+      if(result.packet&&result.stamp&&generation===this.costGeneration&&(!includeCost||result.packet.cost)){
         this.packets.set(key,{ stamp:result.stamp,packet:result.packet })
         if(this.packets.size>128)this.packets.delete(this.packets.keys().next().value!)
       }
