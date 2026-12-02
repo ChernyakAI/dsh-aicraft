@@ -5,10 +5,11 @@
 import type { McpPanelSnapshot } from 'dsh-aicraft/types';
 import { type ReactNode } from 'react';
 import type { Translator } from './messages.ts';
-/** Keep observing MCP for the lifetime of the task footer and lay out the last confirmed mode.
+/** Keep the common footer and observe MCP only while its task view is active.
  */
-export declare function TaskFooter({ t, follow, children }: {
+export declare function TaskFooter({ t, follow, active, children }: {
     t: Translator;
     follow(signal: AbortSignal): AsyncIterable<McpPanelSnapshot>;
+    active: boolean;
     children: ReactNode;
 }): ReactNode;

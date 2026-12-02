@@ -1,6 +1,6 @@
 # Release notes
 
-## Version 0.5.1
+## Version 0.5.2
 
 - Adds a settings group for development on the 1C:Enterprise 8 platform and a ready-made EDT-MCP preset with general guidance and skills for EDT-MCP and Vanessa Automation.
 - Adds ready-made MCP connection options for EDT-MCP, v8std and Vanessa Automation, plus custom MCP servers, in the 1C development settings group. When the general 1C option is enabled, the plugin panel shows connections and their tool counts.

@@ -61,7 +61,7 @@ export type PanelProps = PropsRuntime<'main'> & PropsLocale<'aicraft'> & InjectF
 };
 /**
  * START_METHOD_AicraftPanel
- * Render project controls and the fixed footer for the selected task.
+ * Render persistent selection rows, action content and one shared context footer.
  * @param props - Slot-owned translations and server operation.
  * @returns The AICraft panel.
  */

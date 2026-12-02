@@ -242,7 +242,7 @@ export function ProcessSettings({ t, externalRevision, workspaceId, back, projec
           </div>
         </fieldset>}
         {dirty && <p role="status" style={{ opacity: 0.65 }}>{t('unsavedNavigationHint')}</p>}
-        {modelError && <p role="alert" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{t('uiModelCatalogUnavailable')} {noticeText(t, modelError)}</p>}
+        {modelError && <p role="alert" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{noticeText(t, modelError)}</p>}
         {draft && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 16 }}>
           <Button type="submit" form={processFormId} variant="outline" disabled={!dirty || busy || !draft.name.trim() || draft.steps.length === 0 || (creating && !validId)}>{busy ? t('saving') : t('saveProcess')}</Button>
           <Button type="button" variant="outline" disabled={!dirty || busy} onClick={() => { if (document) choose(document); else { setDraft(null); setCreating(false) } }}>{t('uiCancelChanges')}</Button>

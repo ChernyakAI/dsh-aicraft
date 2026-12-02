@@ -16,7 +16,7 @@ export function CostSettingsPage({ settings, locale }: { settings: AppearanceSet
   const reconciled = state.status === 'ready' && state.reconciled && state.enabled !== undefined
   const outcome = state.writeOutcome === 'unknown' ? state.status === 'unavailable' ? 'costUnknown'
     : reconciled ? state.enabled ? 'costReconciledOn' : 'costReconciledOff' : 'costChecking'
-    : state.writeOutcome === 'rejected' ? 'costRejected' : state.writeOutcome === 'pending' ? 'costSaving' : null
+    : state.writeOutcome === 'rejected' ? 'costRejected' : null
   return <section className="aicraft-text-surface" aria-label={t('costGeneral')}>
     <h2>{t('costGeneral')}</h2>
     <div className="aicraft-settings-row">
@@ -30,7 +30,7 @@ export function CostSettingsPage({ settings, locale }: { settings: AppearanceSet
     {state.status === 'loading' && <p role="status">{t('costLoading')}</p>}
     {state.status === 'unavailable' && <p role="alert">{state.readReason === undefined ? t('costUnavailable')
       : noticeText(t, notice(state.readReason, { key: 'costUnavailable' }))}</p>}
-    {outcome && <p role={state.writeOutcome === 'pending' || reconciled ? 'status' : 'alert'}>
+    {outcome && <p role={reconciled ? 'status' : 'alert'}>
       {state.reason === undefined ? t(outcome) : noticeText(t, notice(state.reason, { key: outcome }))}
     </p>}
   </section>

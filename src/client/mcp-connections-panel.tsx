@@ -6,15 +6,17 @@ import type { McpPanelSnapshot } from 'dsh-aicraft/types'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { Translator } from './messages.ts'
 
-/** Keep observing MCP for the lifetime of the task footer and lay out the last confirmed mode.
+/** Keep the common footer and observe MCP only while its task view is active.
  */
-export function TaskFooter({ t, follow, children }: {
+export function TaskFooter({ t, follow, active, children }: {
   t: Translator
   follow(signal: AbortSignal): AsyncIterable<McpPanelSnapshot>
+  active: boolean
   children: ReactNode
 }): ReactNode {
   const [snapshot, setSnapshot] = useState<McpPanelSnapshot>()
   useEffect(() => {
+    if (!active) { setSnapshot(undefined); return }
     const controller = new AbortController()
     const { signal } = controller
     /** Apply full snapshots; the adapter owns recovery and the view keeps its last value.
@@ -31,9 +33,9 @@ export function TaskFooter({ t, follow, children }: {
     }
     void read()
     return () => controller.abort()
-  }, [follow])
+  }, [follow, active])
 
-  const modeOff = snapshot?.state === 'available' && !snapshot.mode
+  const modeOff = !active || snapshot?.state === 'available' && !snapshot.mode
   const rows = snapshot?.state === 'available' && snapshot.mode ? snapshot.connections : []
   return <div className="aicraft-task-footer" style={{
     display: 'grid', gridTemplateColumns: modeOff ? 'minmax(0, 1fr)' : 'minmax(0, 2fr) minmax(0, 1fr)',
