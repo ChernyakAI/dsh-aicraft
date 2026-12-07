@@ -3,6 +3,15 @@
  * DESCRIPTION: Define the complete English presentation dictionary
  */
 export const en = {
+  projectSelectionUnavailable: 'Could not read the saved project selection.',
+  projectSelectionNotWritable: 'The profile is not ready to save the project selection.',
+  projectSelectionConnectionChanged: 'The connection changed before the save was confirmed.',
+  projectSelectionUnknown: 'It is unknown whether the project selection was saved.',
+  projectSelectionRejected: 'The project selection was not saved.',
+  projectSelectionRetry: 'Select the project again after the connection recovers to save it.',
+  projectListUnavailable: 'Could not load the project list.',
+  projectListReload: 'Reload page',
+  projectSelectionRefresh: 'Refresh',
   inputCacheHit: 'Input / Cache hit',
   modelToolTime: 'Model/Tool time',
   chatBreakdown: 'Chat breakdown',

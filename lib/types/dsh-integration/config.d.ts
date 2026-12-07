@@ -3,6 +3,7 @@
  * DESCRIPTION: Define profile appearance and deployment limits for Git reads and project writer locks
  */
 import Schema from '@deepseek-ai/schemastery';
+import type { ProjectSelection } from './project-selection.ts';
 /** Execution limits supplied by the plugin configuration. */
 export interface ProjectConfig {
     gitTimeoutMs: number;
@@ -17,6 +18,8 @@ export declare const Config: Schema<Schemastery.ObjectS<NoInfer<{
     oneCDark: Schema<boolean, boolean, "volatile-defined">;
     /** Persist a single opt-in choice for the DSH profile.*/
     calculateDeepSeekCost: Schema<boolean, boolean, "volatile-defined">;
+    /** Persist explicit panel selection in the profile.*/
+    projectSelection: Schema<NoInfer<ProjectSelection>, NoInfer<ProjectSelection>, "volatile">;
     gitTimeoutMs: Schema<number, number, "defined">;
     gitGraceMs: Schema<number, number, "defined">;
     lockWaitMs: Schema<number, number, "defined">;
@@ -25,6 +28,8 @@ export declare const Config: Schema<Schemastery.ObjectS<NoInfer<{
     oneCDark: Schema<boolean, boolean, "volatile-defined">;
     /** Persist a single opt-in choice for the DSH profile.*/
     calculateDeepSeekCost: Schema<boolean, boolean, "volatile-defined">;
+    /** Persist explicit panel selection in the profile.*/
+    projectSelection: Schema<NoInfer<ProjectSelection>, NoInfer<ProjectSelection>, "volatile">;
     gitTimeoutMs: Schema<number, number, "defined">;
     gitGraceMs: Schema<number, number, "defined">;
     lockWaitMs: Schema<number, number, "defined">;

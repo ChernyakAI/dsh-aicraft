@@ -5,6 +5,15 @@
 import type { en } from './locale-en.ts'
 
 export const ru: Record<keyof typeof en, string> = {
+  projectSelectionUnavailable: 'Не удалось прочитать сохранённый выбор проекта.',
+  projectSelectionNotWritable: 'Профиль не готов к сохранению выбора проекта.',
+  projectSelectionConnectionChanged: 'Соединение изменилось до подтверждения сохранения.',
+  projectSelectionUnknown: 'Неизвестно, сохранён ли выбор проекта.',
+  projectSelectionRejected: 'Не удалось сохранить выбор проекта.',
+  projectSelectionRetry: 'После восстановления связи выберите проект ещё раз, чтобы запомнить его.',
+  projectListUnavailable: 'Не удалось получить список проектов.',
+  projectListReload: 'Перезагрузить страницу',
+  projectSelectionRefresh: 'Обновить',
   inputCacheHit: 'Вход / Кэш',
   modelToolTime: 'Время модели/инструментов',
   chatBreakdown: 'Детализация по чатам',
@@ -601,6 +610,15 @@ export const ru: Record<keyof typeof en, string> = {
 }
 
 export const zh: Record<keyof typeof en, string> = {
+  projectSelectionUnavailable: '无法读取已保存的项目选择。',
+  projectSelectionNotWritable: '配置尚未就绪，无法保存项目选择。',
+  projectSelectionConnectionChanged: '确认保存前连接已更改。',
+  projectSelectionUnknown: '无法确定项目选择是否已保存。',
+  projectSelectionRejected: '项目选择未保存。',
+  projectSelectionRetry: '连接恢复后，请重新选择项目以保存。',
+  projectListUnavailable: '无法加载项目列表。',
+  projectListReload: '重新加载页面',
+  projectSelectionRefresh: '刷新',
   inputCacheHit: '输入 / 缓存命中',
   modelToolTime: '模型/工具耗时',
   chatBreakdown: '按聊天明细',
@@ -1197,6 +1215,15 @@ export const zh: Record<keyof typeof en, string> = {
 }
 
 export const ja: Record<keyof typeof en, string> = {
+  projectSelectionUnavailable: '保存されたプロジェクト選択を読み取れませんでした。',
+  projectSelectionNotWritable: 'プロファイルはプロジェクト選択を保存できる状態ではありません。',
+  projectSelectionConnectionChanged: '保存確認の前に接続が変わりました。',
+  projectSelectionUnknown: 'プロジェクト選択が保存されたか不明です。',
+  projectSelectionRejected: 'プロジェクト選択を保存できませんでした。',
+  projectSelectionRetry: '接続の回復後、保存するプロジェクトをもう一度選択してください。',
+  projectListUnavailable: 'プロジェクト一覧を読み込めませんでした。',
+  projectListReload: 'ページを再読み込み',
+  projectSelectionRefresh: '更新',
   inputCacheHit: '入力 / キャッシュヒット',
   modelToolTime: 'モデル/ツール時間',
   chatBreakdown: 'チャット別の内訳',
@@ -1793,6 +1820,15 @@ export const ja: Record<keyof typeof en, string> = {
 }
 
 export const es: Record<keyof typeof en, string> = {
+  projectSelectionUnavailable: 'No se pudo leer la selección de proyecto guardada.',
+  projectSelectionNotWritable: 'El perfil no está listo para guardar la selección de proyecto.',
+  projectSelectionConnectionChanged: 'La conexión cambió antes de confirmar el guardado.',
+  projectSelectionUnknown: 'No se sabe si se guardó la selección de proyecto.',
+  projectSelectionRejected: 'No se guardó la selección de proyecto.',
+  projectSelectionRetry: 'Vuelve a elegir el proyecto cuando se restablezca la conexión para guardarlo.',
+  projectListUnavailable: 'No se pudo cargar la lista de proyectos.',
+  projectListReload: 'Recargar página',
+  projectSelectionRefresh: 'Actualizar',
   inputCacheHit: 'Entrada / Aciertos de caché',
   modelToolTime: 'Tiempo de modelo/herramientas',
   chatBreakdown: 'Desglose por chats',
@@ -2389,6 +2425,15 @@ export const es: Record<keyof typeof en, string> = {
 }
 
 export const fr: Record<keyof typeof en, string> = {
+  projectSelectionUnavailable: 'Impossible de lire la sélection de projet enregistrée.',
+  projectSelectionNotWritable: 'Le profil ne peut pas encore enregistrer la sélection de projet.',
+  projectSelectionConnectionChanged: 'La connexion a changé avant la confirmation de l’enregistrement.',
+  projectSelectionUnknown: 'On ignore si la sélection de projet a été enregistrée.',
+  projectSelectionRejected: 'La sélection de projet n’a pas été enregistrée.',
+  projectSelectionRetry: 'Sélectionnez à nouveau le projet après le rétablissement de la connexion pour l’enregistrer.',
+  projectListUnavailable: 'Impossible de charger la liste des projets.',
+  projectListReload: 'Recharger la page',
+  projectSelectionRefresh: 'Actualiser',
   inputCacheHit: 'Entrée / Taux de cache',
   modelToolTime: 'Durée modèle/outils',
   chatBreakdown: 'Détail par discussion',
@@ -2985,6 +3030,15 @@ export const fr: Record<keyof typeof en, string> = {
 }
 
 export const de: Record<keyof typeof en, string> = {
+  projectSelectionUnavailable: 'Die gespeicherte Projektauswahl konnte nicht gelesen werden.',
+  projectSelectionNotWritable: 'Das Profil ist noch nicht zum Speichern der Projektauswahl bereit.',
+  projectSelectionConnectionChanged: 'Die Verbindung änderte sich vor der Speicherbestätigung.',
+  projectSelectionUnknown: 'Es ist unklar, ob die Projektauswahl gespeichert wurde.',
+  projectSelectionRejected: 'Die Projektauswahl wurde nicht gespeichert.',
+  projectSelectionRetry: 'Wählen Sie das Projekt nach Wiederherstellung der Verbindung erneut aus, um es zu speichern.',
+  projectListUnavailable: 'Die Projektliste konnte nicht geladen werden.',
+  projectListReload: 'Seite neu laden',
+  projectSelectionRefresh: 'Aktualisieren',
   inputCacheHit: 'Eingabe / Cache-Treffer',
   modelToolTime: 'Modell-/Werkzeugzeit',
   chatBreakdown: 'Aufschlüsselung nach Chats',
@@ -3581,6 +3635,15 @@ export const de: Record<keyof typeof en, string> = {
 }
 
 export const pt: Record<keyof typeof en, string> = {
+  projectSelectionUnavailable: 'Não foi possível ler a seleção de projeto salva.',
+  projectSelectionNotWritable: 'O perfil ainda não está pronto para salvar a seleção de projeto.',
+  projectSelectionConnectionChanged: 'A conexão mudou antes da confirmação do salvamento.',
+  projectSelectionUnknown: 'Não se sabe se a seleção de projeto foi salva.',
+  projectSelectionRejected: 'A seleção de projeto não foi salva.',
+  projectSelectionRetry: 'Selecione o projeto novamente após a conexão voltar para salvá-lo.',
+  projectListUnavailable: 'Não foi possível carregar a lista de projetos.',
+  projectListReload: 'Recarregar página',
+  projectSelectionRefresh: 'Atualizar',
   inputCacheHit: 'Entrada / Acertos de cache',
   modelToolTime: 'Tempo do modelo/ferramentas',
   chatBreakdown: 'Detalhamento por conversas',

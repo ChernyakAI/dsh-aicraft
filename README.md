@@ -35,7 +35,7 @@
 
 Требуется [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) **>=0.2.2-rc.5**. Выберите способ установки:
 
-- **Discover** — добавьте каталог AICraft, найдите плагин и нажмите **Install** у предлагаемой совместимой версии. Новые выпуски устанавливаются из npm.
+- **Discover** — добавьте каталог AICraft, найдите плагин и нажмите **Install** у предлагаемой совместимой версии.
 - **npm** — укажите `dsh-aicraft` в **Plugins → Add plugin**. Для определённого выпуска используйте `dsh-aicraft@<version>`.
 - **GitHub Releases** — скачайте `.tgz` из [Releases](https://github.com/ChernyakAI/dsh-aicraft/releases) и установите через **Plugins → Add plugin**.
 

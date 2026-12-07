@@ -22,8 +22,6 @@ export function SettingsPage({ settings, locale, mcp }: ComponentProps<typeof Ap
       .aicraft-settings-row > :first-child { min-width: 0; }
       .aicraft-settings-page .aicraft-settings-hint { margin: 4px 0 0; font-size: 12px; line-height: 18px; font-weight: 400;
         color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-      .aicraft-settings-page [role=switch][aria-checked=true] {
-        background: var(--aicraft-settings-switch-on, var(--dsw-alias-brand-primary)); }
     `}</style>
     <CostSettingsPage settings={settings} locale={locale} />
     <hr className="aicraft-settings-divider" />

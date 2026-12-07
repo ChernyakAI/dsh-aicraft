@@ -1,5 +1,13 @@
 # Release notes
 
+## Version 0.5.3
+
+- Remembers the selected project after a page reload or DSH restart.
+- Fixes interface defects.
+- Takes completed stages' results into account when generating default stage prompts.
+- Clarifies the Discover installation instructions.
+- Fixes identified bugs.
+
 ## Version 0.5.2
 
 - Adds a settings group for development on the 1C:Enterprise 8 platform and a ready-made EDT-MCP preset with general guidance and skills for EDT-MCP and Vanessa Automation.

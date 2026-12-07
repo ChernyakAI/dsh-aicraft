@@ -4,7 +4,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { CreateTaskRequest, TaskCreationConfirmation, InitializeProjectRequest, MaterialDocument, MaterialGroup, McpPanelSnapshot, ProcessDefinition, ProcessDocument, ProcessTemplateLanguage, ProjectChange, ProjectPresence, ProjectSettings, ProjectView, RoleDocument, RunModel, RunView, ExecutionStatistics as Statistics } from 'dsh-aicraft/types';
 import { type ReactNode } from 'react';
 import type { TariffStatus } from '../types.ts';
-import type { CostPreferenceSnapshot } from '../dsh-integration/appearance-settings.tsx';
+import type { CostPreferenceSnapshot, ProjectSelectionSnapshot, ProjectSelection } from '../dsh-integration/appearance-settings.tsx';
 /**
  * Operations supplied by DSH integration to the panel, with shared mutation outcomes.
  */
@@ -17,6 +17,14 @@ export interface PanelFace {
     loadProjects(signal: AbortSignal): Promise<ProjectPresence[]>;
     /** Read the current task for a registered project. */
     statistics(workspaceId: string, taskId: string, sessionId: string | null, signal: AbortSignal, includeCost: boolean): Promise<Statistics>;
+    /** Observe saved selection without changing the open panel.*/
+    useProjectSelection(): ProjectSelectionSnapshot;
+    /** Save only an explicit project choice or clearing.*/
+    saveProjectSelection(value: Exclude<ProjectSelection, {
+        kind: 'unset';
+    }>): Promise<boolean>;
+    /** Reread profile facts without retrying a write.*/
+    refreshProjectSelection(): Promise<void>;
     useCostPreference(): CostPreferenceSnapshot;
     readCostStatus(signal: AbortSignal): Promise<TariffStatus>;
     followProject(workspaceId: string, taskId: string | null, signal: AbortSignal): AsyncIterable<ProjectChange>;
@@ -65,4 +73,4 @@ export type PanelProps = PropsRuntime<'main'> & PropsLocale<'aicraft'> & InjectF
  * @param props - Slot-owned translations and server operation.
  * @returns The AICraft panel.
  */
-export declare function AicraftPanel({ t, checkConnection, loadProjects, loadProject, followProject, followMcpPanel, statistics, useCostPreference, readCostStatus, prepareProject, createTask, goToStep, returnStep, skipStep, completeStep, closeTask, reopenTask, startStep, observeRun, loadMaterials, loadMaterial, saveMaterial, setStepModel, deleteStepMaterials, openMaterial, openProjectRules, showStepPrompt, modelCatalog, loadSettings, saveProcess, saveRole, deleteRole, openExecutor, stopGenerating, archiveChat, useWorkspaces, useConnectionGeneration, sessionId, visible }: PanelProps): ReactNode;
+export declare function AicraftPanel({ t, checkConnection, loadProjects, loadProject, followProject, followMcpPanel, statistics, useCostPreference, useProjectSelection, saveProjectSelection, refreshProjectSelection, readCostStatus, prepareProject, createTask, goToStep, returnStep, skipStep, completeStep, closeTask, reopenTask, startStep, observeRun, loadMaterials, loadMaterial, saveMaterial, setStepModel, deleteStepMaterials, openMaterial, openProjectRules, showStepPrompt, modelCatalog, loadSettings, saveProcess, saveRole, deleteRole, openExecutor, stopGenerating, archiveChat, useWorkspaces, useConnectionGeneration, sessionId, visible }: PanelProps): ReactNode;

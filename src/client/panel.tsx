@@ -18,7 +18,7 @@ import { isCreationRefusal,latestCreation,type TaskCreationAttempt } from './tas
 import { CreateTaskForm } from './create-task.tsx'
 import { TariffIndicator } from './tariff-indicator.tsx'
 import type { TariffStatus } from '../types.ts'
-import type { CostPreferenceSnapshot } from '../dsh-integration/appearance-settings.tsx'
+import type { CostPreferenceSnapshot, ProjectSelectionSnapshot, ProjectSelection } from '../dsh-integration/appearance-settings.tsx'
 import { ExecutionStatistics } from './execution-statistics.tsx'
 import { InitializeProject } from './initialize-project.tsx'
 import { TaskRequestDialog } from './material-editor.tsx'
@@ -42,6 +42,12 @@ export interface PanelFace {
   loadProjects(signal: AbortSignal): Promise<ProjectPresence[]>
   /** Read the current task for a registered project. */
   statistics(workspaceId: string, taskId: string, sessionId: string | null, signal: AbortSignal, includeCost: boolean): Promise<Statistics>
+  /** Observe saved selection without changing the open panel.*/
+  useProjectSelection(): ProjectSelectionSnapshot
+  /** Save only an explicit project choice or clearing.*/
+  saveProjectSelection(value: Exclude<ProjectSelection, { kind: 'unset' }>): Promise<boolean>
+  /** Reread profile facts without retrying a write.*/
+  refreshProjectSelection(): Promise<void>
   useCostPreference(): CostPreferenceSnapshot
   readCostStatus(signal: AbortSignal): Promise<TariffStatus>
   followProject(workspaceId: string, taskId: string | null, signal: AbortSignal): AsyncIterable<ProjectChange>
@@ -100,7 +106,7 @@ interface PendingLaunch {
  * @returns The AICraft panel.
  */
 export function AicraftPanel({ t, checkConnection, loadProjects, loadProject, followProject, followMcpPanel, statistics,
-  useCostPreference, readCostStatus, prepareProject,
+  useCostPreference, useProjectSelection, saveProjectSelection, refreshProjectSelection, readCostStatus, prepareProject,
   createTask, goToStep, returnStep, skipStep, completeStep, closeTask, reopenTask, startStep, observeRun, loadMaterials, loadMaterial,
   saveMaterial, setStepModel, deleteStepMaterials,
   openMaterial, openProjectRules, showStepPrompt, modelCatalog, loadSettings,
@@ -108,12 +114,15 @@ export function AicraftPanel({ t, checkConnection, loadProjects, loadProject, fo
   sessionId, visible }:
 PanelProps): ReactNode {
   const connectionGeneration = useConnectionGeneration()
+  const preference = useProjectSelection()
+  const initialSelectionDone = useRef(false)
   const costPreference = useCostPreference()
   const costEnabled = costPreference.status === 'ready' && costPreference.enabled === true
   const tariff = <TariffIndicator t={t} load={readCostStatus} active={visible && connectionGeneration !== null && costEnabled}
     epoch={costPreference.epoch} />
 
-  const workspaces: readonly WorkspaceView[] = useWorkspaces((snapshot: WorkspaceSnapshot) => snapshot.items)
+  const workspaceSnapshot = useWorkspaces((snapshot: WorkspaceSnapshot) => snapshot)
+  const workspaces: readonly WorkspaceView[] = workspaceSnapshot.items
   const archivedSessionIds = useWorkspaces((snapshot: WorkspaceSnapshot) => snapshot.archivedSessionIds)
   const [requestDialog, setRequestDialog] = useState<{
     workspaceId: string
@@ -122,11 +131,30 @@ PanelProps): ReactNode {
     taskTitle: string } | null>(null)
   const [initializingProjectId, setInitializingProjectId] = useState<string | null>(null)
   const [projectId, setProjectId] = useState<string | null>(null)
+  /** Restore once from confirmed profile and registry facts; manual choice wins late reads.
+   */
   useEffect(() => {
-    if (projectId !== null || sessionId === undefined) return
-    const currentProject = workspaces.find(project => project.sessionIds.includes(sessionId))
-    if (currentProject) setProjectId(currentProject.workspaceId)
-  }, [projectId, sessionId, workspaces])
+    if (initialSelectionDone.current || preference.status !== 'ready' || !preference.selection
+      || workspaceSnapshot.phase !== 'ready' || workspaceSnapshot.state !== 'idle' || connectionGeneration === null) return
+    const selection = preference.selection
+    if (selection.kind === 'unset') {
+      const currentProject = workspaces.find(project => sessionId !== undefined && project.sessionIds.includes(sessionId))
+      if (!currentProject) return
+      initialSelectionDone.current = true
+      setProjectId(currentProject.workspaceId)
+    } else {
+      initialSelectionDone.current = true
+      setProjectId(selection.kind === 'project' && workspaces.some(project => project.workspaceId === selection.workspaceId)
+        ? selection.workspaceId : null)
+    }
+  }, [preference, workspaceSnapshot, connectionGeneration, sessionId, workspaces])
+  /** Change local context immediately and send exactly one explicit preference write.
+   */
+  const selectProject = (id: string) => {
+    initialSelectionDone.current = true
+    setProjectId(id || null)
+    void saveProjectSelection(id ? { kind: 'project', workspaceId: id } : { kind: 'cleared' })
+  }
   const [creationAttempts, setCreationAttempts] = useState<Record<string, TaskCreationAttempt>>({})
   const attempts = useRef(creationAttempts)
   attempts.current = creationAttempts
@@ -468,7 +496,8 @@ PanelProps): ReactNode {
         ...requestDialog} t={t} load={loadMaterial} save={saveMaterial} close={() => setRequestDialog(null)} />}
       <div className="aicraft-selection-rows" style={{ display: 'grid', gridTemplateColumns: 'max-content minmax(0, 300px) 40px 40px', alignItems: 'center', gap: 8 }}>
         <label htmlFor="aicraft-project" style={{ minWidth: 56, whiteSpace: 'nowrap' }}>{t('project')}:</label>
-        <ProjectPicker projects={workspaces} presence={projectPresence} selectedId={projectId ?? ''} busy={operation !== 'idle' || settingsDirty} t={t} select={setProjectId} />
+        <ProjectPicker projects={workspaces} presence={projectPresence} selectedId={projectId ?? ''} busy={operation !== 'idle' || settingsDirty || preference.writeOutcome === 'pending'
+          || preference.writeOutcome === 'unknown' && !preference.reconciled} t={t} select={selectProject} />
         <Button variant="ghost" title={t('settings')} aria-label={t('settings')}
           disabled={!selected || !project?.prepared || Boolean(needsInitialization) || readingState || readOnlyProject || operation !== 'idle'}
           onClick={() => setSection('settings')} style={{ width: 40, height: 40, border: '1px solid var(--aicraft-border, #8090a060)', borderRadius: 7, padding: 0 }}>
@@ -489,6 +518,21 @@ PanelProps): ReactNode {
         </Button>
         {refreshControl}
       </div>
+      {workspaceSnapshot.state === 'error' && <p role="alert" data-testid="project-list-error">
+        {noticeText(t, notice(workspaceSnapshot.error, { key: 'projectListUnavailable' }))}{' '}
+        <Button variant="outline" onClick={() => window.location.reload()}>{t('projectListReload')}</Button>
+      </p>}
+      {(preference.status === 'unavailable' || preference.writeOutcome === 'unknown' || preference.writeOutcome === 'rejected') &&
+        <div role="alert" data-testid="project-selection-error" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+          {preference.writeOutcome === 'unknown' || preference.writeOutcome === 'rejected'
+            ? <p>{noticeText(t, notice(preference.reason, { key: preference.writeOutcome === 'unknown' ? 'projectSelectionUnknown' : 'projectSelectionRejected' }))}</p>
+            : <p>{noticeText(t, notice(preference.readReason, messageOf(preference.readReason)?.key === 'projectSelectionUnavailable'
+              ? undefined : { key: 'projectSelectionUnavailable' }))}</p>}
+          {preference.status === 'unavailable' && ['unknown', 'rejected'].includes(preference.writeOutcome) && preference.readReason !== preference.reason &&
+            <p>{noticeText(t, notice(preference.readReason, { key: 'projectSelectionUnavailable' }))}</p>}
+          {preference.writeOutcome === 'rejected' && <p>{t('projectSelectionRetry')}</p>}
+          <Button variant="outline" onClick={() => { void refreshProjectSelection() }}>{t('projectSelectionRefresh')}</Button>
+        </div>}
       {watchError && <p role="alert" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{noticeText(t, watchError)}</p>}
       {connectionError !== null && <p role="alert" style={{ color: 'var(--aicraft-error, #dc4545)', margin: '16px 0', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{noticeText(t, connectionError)}</p>}
       {readingState && <p role="status" style={{ fontSize: 12, opacity: 0.65 }}>{t('loadingTask')}</p>}

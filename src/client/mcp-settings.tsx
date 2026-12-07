@@ -294,7 +294,8 @@ export function McpSettings({ port, locale }: { port: ProfilePort; locale: Local
       .aicraft-mcp-row-name, .aicraft-mcp-row-address { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .aicraft-mcp-row-name { font-size: 14px; line-height: 22px; font-weight: 500; }
       .aicraft-mcp-row .aicraft-mcp-row-address { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
-      .aicraft-mcp-row-type, .aicraft-mcp input::placeholder { color: var(--dsw-alias-label-secondary); }
+      .aicraft-mcp-row-type { color: var(--dsw-alias-label-secondary); }
+      .aicraft-mcp input::placeholder { color: var(--dsw-alias-label-tertiary); opacity: 0.7; }
       .aicraft-mcp-row-type { font-size: 12px; line-height: 18px; }
       .aicraft-mcp-row-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center;
         gap: 4px; }

@@ -3,6 +3,16 @@
  * DESCRIPTION: Define the shared message keys and their original parameter names
  */
 export interface MessageParameters {
+  projectSelectionUnavailable: { }
+  projectSelectionNotWritable: { }
+  projectSelectionConnectionChanged: { }
+  projectSelectionUnknown: { }
+  projectSelectionRejected: { }
+  projectSelectionRetry: { }
+  projectListUnavailable: { }
+  projectListReload: { }
+  projectSelectionRefresh: { }
+
   inputCacheHit: { }
   modelToolTime: { }
   chatBreakdown: {  }

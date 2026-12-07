@@ -411,6 +411,12 @@ function mountProfile(ctx: Context): void {
         if (!result.ok) throw result.error
         return result.value
       },
+      /** Share the existing profile observer with panel selection.*/
+      useProjectSelection: () => useSyncExternalStore(settings.subscribe, settings.getProjectSelectionSnapshot),
+      /** Persist a single explicit action through native settings.*/
+      saveProjectSelection: value => settings.setProjectSelection(value),
+      /** Read selection facts independently of the selected project.*/
+      refreshProjectSelection: settings.refresh,
       /** Observe the accepted cost preference without coupling to the settings page.*/
       useCostPreference: () => useSyncExternalStore(settings.subscribe, settings.getCostSnapshot),
       /** Read the active tariff for this profile.*/

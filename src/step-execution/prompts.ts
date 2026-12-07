@@ -86,6 +86,49 @@ export async function defaultStepPrompt(
 }
 // END_METHOD_defaultStepPrompt
 
+/** Compose stage scaffolding from verified task data without reading or publishing files.
+ */
+function composeAssignment(
+  state: Awaited<ReturnType<typeof readTaskState>>,
+  taskId: string,
+  stepId: string,
+  rules: string,
+  role: string,
+  request: string,
+  hasKnowledge: boolean,
+): string {
+  const step = state.process.steps.find(item => item.id === stepId)!
+  const outputPath = `.aicraft/tasks/${taskId}/${stepId}`
+  const position = state.process.steps.indexOf(step)
+  const completed = new Set(state.stepStates.filter(item => item.status === 'done').map(item => item.id))
+  const previous = state.process.steps.slice(0, position).filter(item => completed.has(item.id))
+  // Legacy and manual processes without language metadata use English scaffolding.
+  const language = state.process.language ?? 'en'
+  const labels = language === 'ru'
+    ? { step: 'Этап', role: 'Роль', rules: 'Общие правила', assignment: 'Твоя задача', artifacts: 'Дополнительные материалы', knowledge: 'База знаний', directory: 'Рабочий каталог этапа', previous: 'Предыдущие этапы работы', request: 'Исходная постановка' }
+    : { step: 'Step', role: 'Role', rules: 'Project rules', assignment: 'Your task', artifacts: 'Additional materials', knowledge: 'Knowledge base', directory: 'Stage working directory', previous: 'Previous work stages', request: 'Original request' }
+  const firstInstruction = language === 'ru'
+    ? 'Выполни первый этап в пределах назначенной роли по исходной постановке, правилам проекта и инструкции роли.'
+    : 'Perform the first stage within your assigned role using the original request, project rules, and role instructions.'
+  const searchInstruction = language === 'ru'
+    ? 'Изучи подготовленные результаты завершённых этапов от ближайшего к самому раннему и найди задание своей роли. Входящий input-prompt.md прошлого этапа сам по себе не является результатом. Если ближайшая папка пуста, результатов или задания нет, продолжай поиск по более ранним завершённым этапам. Выполни найденное задание в пределах своей роли, сохраняя согласованные требования, контракты и архитектурные решения. После исчерпания поиска, при противоречии либо недоступности материала, необходимого для найденного задания, опиши проблему и запроси решение до зависимой работы.'
+    : "Study the prepared results of completed stages from nearest to earliest to find your role's assignment. A previous stage's input-prompt.md alone is not its result. If the nearest directory is empty, results or an assignment are absent, continue searching earlier completed stages. Perform the found assignment within your role, preserving agreed requirements, contracts, and architectural decisions. If the search is exhausted, results conflict, or material needed for the found assignment is unavailable, describe the problem and request a decision before dependent work."
+  const noPrevious = language === 'ru'
+    ? 'Завершённых предшествующих этапов нет. Опиши проблему и запроси решение до зависимой работы.'
+    : 'There are no completed preceding stages. Describe the problem and request a decision before dependent work.'
+  // Keep each process entry on one line without translating or synthesizing metadata.
+  const line = (value: string) => value.replace(/[\r\n]+/g, ' ')
+  const assignment = position === 0
+    ? `${labels.step}: ${step.title}\n${labels.role}: ${step.role}\n\n${request}\n\n${firstInstruction}`
+    : `${labels.step}: ${step.title}\n${labels.role}: ${step.role}\n\n${labels.previous}:\n\n- ${labels.request}: \`.aicraft/tasks/${taskId}/request.md\`\n${previous.length ? previous.map(item => `- ${line(item.title)} — ${labels.role}: ${line(item.role)}${item.description ? ` — ${line(item.description)}` : ''} — \`.aicraft/tasks/${taskId}/${item.id}/\``).join('\n') : `\n${noPrevious}`}\n\n${searchInstruction}`
+  return [
+    `# AICraft: ${state.title}\n${labels.step}: ${step.title}\n${labels.role}: ${step.role}`,
+    `## ${labels.rules}\n${rules}`, `## ${labels.role}\n${role}`,
+    `## ${labels.assignment}\n${assignment}`,
+    `## ${labels.artifacts}\n\n${hasKnowledge ? `${labels.knowledge}: \`.aicraft/knowledge-base/\`\n\n` : ''}${labels.directory}:\n\n- \`${outputPath}/\``,
+  ].join('\n\n') + '\n'
+}
+
 /** Read the saved assignment or prepare it from the current stage inputs.
  */
 export async function inputPrompt(
@@ -119,20 +162,9 @@ export async function inputPrompt(
   if (previewVersion === undefined) await beforeCreate?.()
   const { rules, role, request } = await readExecutionInputs(fs, cwd, taskId, step.role, signal)
   const hasKnowledge = await hasKnowledgeMaterials(fs, cwd, signal)
-  const stageDirectories = state.process.steps.slice(0, state.process.steps.indexOf(step) + 1)
-  // Legacy and manual processes without language metadata use English scaffolding.
-  const language = state.process.language ?? 'en'
-  const labels = language === 'ru'
-    ? { step: 'Этап', role: 'Роль', rules: 'Общие правила', assignment: 'Постановка', artifacts: 'Артефакты', knowledge: 'База знаний', directories: 'Рабочие каталоги этапов' }
-    : { step: 'Step', role: 'Role', rules: 'Project rules', assignment: 'Task requirements', artifacts: 'Artifacts', knowledge: 'Knowledge base', directories: 'Step working directories' }
-  const text = [
-    `# AICraft: ${state.title}\n${labels.step}: ${step.title}\n${labels.role}: ${step.role}`,
-    `## ${labels.rules}\n${rules}`, `## ${labels.role}\n${role}`,
-    `## ${labels.assignment}\n${request}`,
-    `## ${labels.artifacts}\n\n${hasKnowledge ? `${labels.knowledge}: \`.aicraft/knowledge-base/\`\n\n` : ''}${labels.directories}:\n\n${stageDirectories.map(item => `- \`.aicraft/tasks/${taskId}/${item.id}/\``).join('\n')}`,
-  ].join('\n\n') + '\n'
-  if (text.includes('\0')) throw withUiMessage(new OperationRefusal('invalid-input', 'The generated prompt must not contain NUL bytes'), ownMessage({ key: 'reasonTheGeneratedPromptMustNotContainNULBytes' }))
-  if (new TextEncoder().encode(text).length > 2 * 1024 * 1024) throw withUiMessage(new OperationRefusal('invalid-input', 'The generated prompt is too large (limit: 2 MiB)'), ownMessage({ key: 'reasonTheGeneratedPromptIsTooLargeLimit2MiB' }))
+  const text = composeAssignment(state, taskId, stepId, rules, role, request, hasKnowledge)
+  if (text.includes('\0') || request.includes('\0')) throw withUiMessage(new OperationRefusal('invalid-input', 'The generated prompt must not contain NUL bytes'), ownMessage({ key: 'reasonTheGeneratedPromptMustNotContainNULBytes' }))
+  if (new TextEncoder().encode(text).length > 2 * 1024 * 1024 || new TextEncoder().encode(request).length > 2 * 1024 * 1024) throw withUiMessage(new OperationRefusal('invalid-input', 'The generated prompt is too large (limit: 2 MiB)'), ownMessage({ key: 'reasonTheGeneratedPromptIsTooLargeLimit2MiB' }))
   if (previewVersion === undefined) {
     const prepared = new TextEncoder().encode(text)
     progress?.submitting()

@@ -3,6 +3,15 @@
  * DESCRIPTION: Define the complete English presentation dictionary
  */
 export declare const en: {
+    projectSelectionUnavailable: string;
+    projectSelectionNotWritable: string;
+    projectSelectionConnectionChanged: string;
+    projectSelectionUnknown: string;
+    projectSelectionRejected: string;
+    projectSelectionRetry: string;
+    projectListUnavailable: string;
+    projectListReload: string;
+    projectSelectionRefresh: string;
     inputCacheHit: string;
     modelToolTime: string;
     chatBreakdown: string;

@@ -8,6 +8,7 @@ import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ComponentType } from 'react'
 import { oneCDark } from '../client/onec-dark.ts'
 import { oneCSelectStyles } from '../client/select-theme.ts'
+import { oneCControlStyles } from '../client/control-theme.ts'
 import { AppearanceStatus } from '../client/appearance-settings.tsx'
 import { editorLocale } from './client-locale.tsx'
 import type { AppearanceSettings } from './appearance-settings.tsx'
@@ -20,10 +21,10 @@ export function mountAppearance(ctx: Context, settings: AppearanceSettings): () 
   const pickerStyle = document.createElement('style')
   pickerStyle.dataset.aicraftSelectTheme = 'true'
   document.head.appendChild(pickerStyle)
-  /** Keep picker CSS tied to the actual active theme, including font adoption and native-mode return.
+  /** Keep shared control CSS tied to the active theme, including font adoption and native-mode return.
    */
   const syncPickerStyle = () => {
-    const css = alive && ctx.theme.getTheme().active.id === oneCDark.id ? oneCSelectStyles : ''
+    const css = alive && ctx.theme.getTheme().active.id === oneCDark.id ? oneCSelectStyles + oneCControlStyles : ''
     if (pickerStyle.textContent !== css) pickerStyle.textContent = css
   }
   /** Let the native picker consume Escape before the surrounding DSH modal sees it.*/

@@ -35,7 +35,7 @@ When creating a task, you select a suitable process with sequential stages. AICr
 
 Requires [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) **>=0.2.2-rc.5**. Choose an installation method:
 
-- **Discover** — add the AICraft catalog, find the plugin and click **Install** for the suggested compatible version. New releases install from npm.
+- **Discover** — add the AICraft catalog, find the plugin and click **Install** for the suggested compatible version.
 - **npm** — enter `dsh-aicraft` in **Plugins → Add plugin**. Use `dsh-aicraft@<version>` for a specific release.
 - **GitHub Releases** — download the `.tgz` from [Releases](https://github.com/ChernyakAI/dsh-aicraft/releases) and install it through **Plugins → Add plugin**.
 
