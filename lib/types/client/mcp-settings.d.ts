@@ -1,6 +1,6 @@
 import type { LocaleSource } from '../dsh-integration/client-locale.tsx';
-import type { McpProfileAction, McpProfileView } from '../dsh-integration/mcp-profile-data.ts';
-import type { BundledEdtMcpSkill } from '../dsh-integration/mcp-profile-data.ts';
+import type { McpProfileAction, McpProfileView } from '../mcp-access/mcp-profile-data.ts';
+import type { BundledEdtMcpSkill } from '../mcp-access/mcp-profile-data.ts';
 interface ProfilePort {
     read(actionId?: string): Promise<McpProfileView>;
     change(action: McpProfileAction): Promise<McpProfileView>;

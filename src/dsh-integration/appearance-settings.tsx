@@ -1,6 +1,6 @@
 /**
  * FILE: plugin/src/dsh-integration/appearance-settings.tsx
- * DESCRIPTION: Reconcile profile appearance with native settings revisions and connection generations
+ * DESCRIPTION: Reconcile shared profile fields with native settings revisions and connection generations
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { SettingsNamespaceView } from '@deepseek-ai/dsh-api-remotes/client'
@@ -8,29 +8,13 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-settings/types'
 import type { ProjectSelection } from './project-selection.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
-
-export type NativePreference = 'light' | 'dark' | 'system'
-/** Immutable profile facts; an unanswered read is never a false preference.*/
-export interface AppearanceSnapshot {
-  status: 'loading' | 'ready' | 'unavailable'
-  oneCDark?: boolean
-  nativePreference?: NativePreference
-  revision?: number
-  generation: number
-  writable: boolean
-  writeOutcome: 'idle' | 'pending' | 'confirmed' | 'rejected' | 'unknown'
-  /** Keep the last write cause independent of subsequent profile reads. */
-  reason?: unknown
-  readReason?: unknown
-  reconciled: boolean
-  bridgeAvailable: boolean
-}
+import type { AppearanceSnapshot, NativePreference, ProfileSnapshot } from './profile-snapshot.ts'
 
 type PreferenceKey = 'oneCDark' | 'calculateDeepSeekCost' | 'projectSelection'
 
 export type { ProjectSelection } from './project-selection.ts'
 /** Independent selection read and write facts on the shared namespace revision.*/
-export interface ProjectSelectionSnapshot extends Omit<CostPreferenceSnapshot, 'enabled' | 'epoch'> {
+export interface ProjectSelectionSnapshot extends ProfileSnapshot {
   selection?: ProjectSelection
   attemptedSelection?: ProjectSelection
 }
@@ -50,7 +34,7 @@ function sameSelection(a: unknown, b: unknown): boolean {
 }
 
 /** Cost has its own read and write outcomes, independent of the native theme namespace.*/
-export interface CostPreferenceSnapshot extends Omit<AppearanceSnapshot, 'oneCDark' | 'nativePreference' | 'bridgeAvailable'> {
+export interface CostPreferenceSnapshot extends ProfileSnapshot {
   enabled?: boolean
   epoch: number
 }
@@ -62,9 +46,9 @@ const initialCostPreference: CostPreferenceSnapshot = Object.freeze({
 /**
  * Own native profile observation independently of the settings page.
  */
-export class AppearanceSettings {
+export class ProfileSettings {
   private state: AppearanceSnapshot = Object.freeze({ status: 'loading', generation: 0, writable: false,
-    writeOutcome: 'idle', reconciled: false, bridgeAvailable: false })
+    writeOutcome: 'idle', reconciled: false })
   private cost = initialCostPreference
   private selection: ProjectSelectionSnapshot = Object.freeze({ status: 'loading', generation: 0, writable: false, writeOutcome: 'idle', reconciled: false })
   private listeners = new Set<() => void>()
@@ -91,7 +75,7 @@ export class AppearanceSettings {
     this.adoptMirror()
     void this.refresh()
   }
-  /** Read the immutable accepted profile facts.*/
+  /** Read the immutable accepted appearance facts.*/
   getSnapshot = (): AppearanceSnapshot => this.state
   /** Return the accepted preference even if appearance is unavailable.*/
   getCostSnapshot = (): CostPreferenceSnapshot => this.cost
@@ -124,7 +108,6 @@ export class AppearanceSettings {
     for (const listener of this.listeners) listener()
   }
 
-  setBridgeAvailable(value: boolean): void { this.publish({ bridgeAvailable: value }) }
   /** Start a new connection generation without comparing its revisions to the previous server.
    */
   private reset(): void {

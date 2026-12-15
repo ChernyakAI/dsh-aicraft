@@ -1,7 +1,8 @@
+import type { ProjectReader } from '../dsh-integration/project-reader.ts';
 import type { FileSystem } from '@deepseek-ai/dsh-fs';
 import type Subprocess from '@deepseek-ai/dsh-subprocess';
 import type { ProjectConfig } from '../dsh-integration/config.ts';
-import type { ProjectReader, ProjectView } from '../dsh-integration/types.ts';
+import type { ProjectView } from '../dsh-integration/types.ts';
 import type { InitializeProjectRequest, ProjectReadiness } from './types.ts';
 export declare function text(fs: FileSystem, cwd: string, path: string, signal: AbortSignal): Promise<string>;
 export declare function createText(fs: FileSystem, cwd: string, path: string, content: string, signal: AbortSignal): Promise<void>;

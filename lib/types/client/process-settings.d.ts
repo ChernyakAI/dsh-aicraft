@@ -1,5 +1,5 @@
 import type { Translator } from './messages.ts';
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types';
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types';
 import { type ReactNode } from 'react';
 import type { ProcessDefinition, ProcessDocument, ProcessTemplateLanguage, ProjectSettings, RoleDocument } from '../types.ts';
 interface Props {

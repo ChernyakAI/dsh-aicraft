@@ -3,8 +3,8 @@
  * DESCRIPTION: Present the profile-wide appearance choice and retained write outcomes
  */
 import { useSyncExternalStore } from 'react'
-import { IconCheckOutlineRegular, IconLightOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { AppearanceSettings } from '../dsh-integration/appearance-settings.tsx'
+import { IconCheckOutlineRegular, IconLightOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { ThemeView } from '../themes/controller.ts'
 import type { LocaleSource } from '../dsh-integration/client-locale.tsx'
 import { messageText } from './messages.ts'
 import { messageOf } from '../ui-message.ts'
@@ -13,7 +13,7 @@ import { messageOf } from '../ui-message.ts'
  * Render read availability and retained outcomes with the caller's pending-message policy.
  */
 export function AppearanceStatus({ settings, locale, showPending }: {
-  settings: AppearanceSettings
+  settings: ThemeView
   locale: LocaleSource
   showPending: boolean
 }) {
@@ -33,7 +33,7 @@ export function AppearanceStatus({ settings, locale, showPending }: {
 }
 
 /** Global settings remain usable with no project, task, or session.*/
-export function AppearancePage({ settings, locale }: { settings: AppearanceSettings; locale: LocaleSource }) {
+export function AppearancePage({ settings, locale }: { settings: ThemeView; locale: LocaleSource }) {
   const state = useSyncExternalStore(settings.subscribe, settings.getSnapshot)
   const { t } = useSyncExternalStore(locale.subscribe, locale.getSnapshot)
   return <section className="aicraft-text-surface" aria-label={t('themeAppearance')}>

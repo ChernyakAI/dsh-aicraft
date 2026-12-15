@@ -9,7 +9,7 @@ import type { ToolSchema } from '@deepseek-ai/dsh-llm';
 import type { CreateTaskRequest, TaskCreationConfirmation, ExecutionStatistics, InitializeProjectRequest, MaterialDocument, MaterialGroup, ProcessDefinition, ProcessDocument, ProcessTemplateLanguage, ProjectChange, ProjectPresence, ProjectSettings, ProjectView, RoleDocument, RunModel, TaskSnapshot } from '../types.ts';
 import type { Config } from './config.ts';
 import type { AgentHelp } from './types.ts';
-import type { BundledEdtMcpSkill, McpPanelSnapshot, McpProfileAction, McpProfileView, PackagedSkillAvailability } from './mcp-profile-data.ts';
+import type { BundledEdtMcpSkill, McpPanelSnapshot, McpProfileAction, McpProfileView, PackagedSkillAvailability } from '../mcp-access/mcp-profile-data.ts';
 declare module '@deepseek-ai/cordis' {
     interface Context {
         /** AICraft operations shared by the panel and future agent tools. */
@@ -23,10 +23,9 @@ export declare class AicraftService extends TypertRemoteService {
     private readonly config;
     /** Project identity and filesystem operations are provided by DSH. */
     static inject: string[];
-    private mcpProfile;
-    private skillProfileReady;
-    private readonly skillAvailabilityObservers;
-    private readonly mcpAccess;
+    private readonly mcp;
+    /** Route settings and launch admission to the same group.*/
+    private get mcpProfile();
     private readonly runs;
     private readonly statisticsController;
     private readonly projectWatch;
@@ -39,17 +38,12 @@ export declare class AicraftService extends TypertRemoteService {
     /** Publish operations only after the owned accounting registration is ready.
      */
     protected [Service.init](): Promise<void>;
-    /** Attach once per native agent after preset setup, before queued work can start.
-     */
-    private installMcpAgentAccess;
-    /** Wait for the current profile's first read before preparing a chat.*/
+    /** Wait for the bound group before preparing a chat.*/
     waitForSkillProfile(): Promise<void>;
     /** Read the confirmed selection synchronously at a native turn boundary.*/
     packagedSkillAvailability(): PackagedSkillAvailability;
     /** Invalidate cached skill discovery after the confirmed selection changes.*/
     observeSkillAvailability(notify: () => void): () => void;
-    /** Read confirmed launch permission from the same profile that owns the registered group.*/
-    private isEdtPresetAllowed;
     /**
      * START_METHOD_readMcpProfile
      * Read the active DSH profile and optionally reconcile one of its actions.
@@ -111,12 +105,6 @@ export declare class AicraftService extends TypertRemoteService {
      * Keep actual caller identity and the common outcome in the existing diagnostic channel.
      */
     private forCall;
-    /** Expose the shared material catalog through the common read result.
-     */
-    materialsForCall(context: CallContext, taskId: string | null, signal: AbortSignal): Promise<OperationResult<MaterialGroup[]>>;
-    /** Expose document reading through the common read result.
-     */
-    materialForCall(context: CallContext, path: string, signal: AbortSignal): Promise<OperationResult<MaterialDocument>>;
     /** Build trusted references from the actual tool execution, never model parameters.
      */
     contextForAgent(workspaceId: string, agent: Agent, callId: string, standing: SandboxExecutionPolicy): CallContext;

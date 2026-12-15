@@ -1,40 +1,25 @@
 /**
  * FILE: plugin/src/dsh-integration/appearance-settings.tsx
- * DESCRIPTION: Reconcile profile appearance with native settings revisions and connection generations
+ * DESCRIPTION: Reconcile shared profile fields with native settings revisions and connection generations
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { ProjectSelection } from './project-selection.ts';
-export type NativePreference = 'light' | 'dark' | 'system';
-/** Immutable profile facts; an unanswered read is never a false preference.*/
-export interface AppearanceSnapshot {
-    status: 'loading' | 'ready' | 'unavailable';
-    oneCDark?: boolean;
-    nativePreference?: NativePreference;
-    revision?: number;
-    generation: number;
-    writable: boolean;
-    writeOutcome: 'idle' | 'pending' | 'confirmed' | 'rejected' | 'unknown';
-    /** Keep the last write cause independent of subsequent profile reads. */
-    reason?: unknown;
-    readReason?: unknown;
-    reconciled: boolean;
-    bridgeAvailable: boolean;
-}
+import type { AppearanceSnapshot, ProfileSnapshot } from './profile-snapshot.ts';
 export type { ProjectSelection } from './project-selection.ts';
 /** Independent selection read and write facts on the shared namespace revision.*/
-export interface ProjectSelectionSnapshot extends Omit<CostPreferenceSnapshot, 'enabled' | 'epoch'> {
+export interface ProjectSelectionSnapshot extends ProfileSnapshot {
     selection?: ProjectSelection;
     attemptedSelection?: ProjectSelection;
 }
 /** Cost has its own read and write outcomes, independent of the native theme namespace.*/
-export interface CostPreferenceSnapshot extends Omit<AppearanceSnapshot, 'oneCDark' | 'nativePreference' | 'bridgeAvailable'> {
+export interface CostPreferenceSnapshot extends ProfileSnapshot {
     enabled?: boolean;
     epoch: number;
 }
 /**
  * Own native profile observation independently of the settings page.
  */
-export declare class AppearanceSettings {
+export declare class ProfileSettings {
     private readonly ctx;
     private state;
     private cost;
@@ -55,7 +40,7 @@ export declare class AppearanceSettings {
     /** Subscribe before the first read and keep the shared DSH mirror as the native settings source.
      */
     constructor(ctx: Context);
-    /** Read the immutable accepted profile facts.*/
+    /** Read the immutable accepted appearance facts.*/
     getSnapshot: () => AppearanceSnapshot;
     /** Return the accepted preference even if appearance is unavailable.*/
     getCostSnapshot: () => CostPreferenceSnapshot;
@@ -68,7 +53,6 @@ export declare class AppearanceSettings {
     private publishCost;
     /** Publish immutable selection facts through the existing profile subscription.*/
     private publishSelection;
-    setBridgeAvailable(value: boolean): void;
     /** Start a new connection generation without comparing its revisions to the previous server.
      */
     private reset;

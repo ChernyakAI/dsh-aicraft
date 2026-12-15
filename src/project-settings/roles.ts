@@ -2,6 +2,7 @@
  * FILE: plugin/src/project-settings/roles.ts
  * DESCRIPTION: Save and delete shared role instructions
  */
+import { writeConfirmed } from '../dsh-integration/file-write.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
 import { diagnosticAccepted, diagnosticOperation, diagnosticPublication, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
@@ -10,7 +11,7 @@ import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertProjectWritable } from '../task-management/queries.ts'
-import { readMaterial,saveMaterial,targetFor } from '../work-materials/materials.ts'
+import { saveMaterial,targetFor,verifyMaterialWrite } from '../work-materials/materials.ts'
 import { identifier } from './processes.ts'
 import type { RoleDocument } from './types.ts'
 
@@ -42,9 +43,11 @@ export async function saveRole(
       const target = await targetFor(fs, cwd, path, signal)
       if (await fs.lstat(path, { cwd }, signal)) throw diagnosticRejection(withUiMessage(new Error('A role with this ID already exists'), ownMessage({ key: 'reasonARoleWithThisIDAlreadyExists' })))
       diagnosticAccepted({ id, text, version })
-      await diagnosticPublication(() => fs.writeText(target, text, { kind: 'createIfAbsent' }, signal, { mode: 'workspace-write', workspaceRoot: cwd }), target, 'writeText')
-      const file = await readMaterial(fs, cwd, path, signal)
-      return { id, text: file.text, version: file.version }
+      const saved = await diagnosticPublication(() => writeConfirmed(fs, target, text, { kind: 'createIfAbsent' }, signal,
+        { mode: 'workspace-write', workspaceRoot: cwd }, { readSignal: signal,
+          verify: read => verifyMaterialWrite(fs, cwd, path, target, signal, read),
+        }), target, 'writeText')
+      return { id, text, version: saved.version! }
     }, { waitMs })
 
   })

@@ -61,9 +61,10 @@ export class StatisticsController {
     ctx.on('agent/created',async({ agent })=>{
       const projection=await this.ready
       const cwd=agent.session.header.cwd
-      if(!cwd)return
+      // A side conversation inherits the original history without a delegation.
+      if(!cwd||agent.session.header.origin==='side')return
       const parent=agent.session.header.parentSession,owner=parent?ctx.agents.get(parent):undefined
-      if(owner&&this.attached.has(owner)){await this.track(agent);return}
+      if(agent.session.header.origin==='subagent'&&owner&&this.attached.has(owner)){await this.track(agent);return}
       let saved:Tracking
       try{saved=await this.tracking(cwd)}catch(error){ctx.get('logger')?.warn(`AICraft accounting metadata unavailable: ${String(error)}`);return}
       if(saved.sessions.some(item=>item.id===agent.session.id)||projection.stateOf(agent.session).tracked)await this.track(agent)
@@ -89,7 +90,7 @@ export class StatisticsController {
         await released
         if (!enabled || generation !== this.costGeneration) return
         const registration = this.ctx.sessionProjections.register(costProjection)
-        // DSH rc.5 installs synchronously and exposes the release on the callable thenable.
+        // DSH installs synchronously and exposes the release on the callable thenable.
         // Retain it immediately so a disable during handoff can stop the fold synchronously.
         this.releaseCost = registration as typeof registration & (() => Promise<void>)
         await registration

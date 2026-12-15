@@ -2,7 +2,9 @@
  * FILE: plugin/src/task-management/commands.ts
  * DESCRIPTION: Apply explicit task creation and lifecycle commands
  */
+import type { ProjectReader } from '../dsh-integration/project-reader.ts'
 import { validate } from '../validation.ts'
+import { writeConfirmed } from '../dsh-integration/file-write.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
 import { diagnosticAccepted, diagnosticEvent, diagnosticOperation, diagnosticPublication, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
@@ -13,11 +15,11 @@ import { rename,rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { ProjectConfig } from '../dsh-integration/config.ts'
-import type { ProjectReader,ProjectView } from '../dsh-integration/types.ts'
+import type { ProjectView } from '../dsh-integration/types.ts'
 import { readProcessForTask } from '../project-settings/processes.ts'
 import { readRuns } from '../step-execution/history.ts'
 import { hasActiveRun } from '../step-execution/runs.ts'
-import { OperationRefusal } from '../step-execution/application/observe-run.ts'
+import { OperationRefusal } from '../operation-problem.ts'
 import type { MutationProgress, RunView } from '../step-execution/types.ts'
 import { targetFor } from '../work-materials/artifact-files.ts'
 import { readTaskState } from './queries.ts'
@@ -208,41 +210,15 @@ export async function updateTask(
         const processTarget = await targetFor(fs, cwd, `.aicraft/tasks/${taskId}/process.json`, signal)
         if (!await fs.stat(processTarget, signal)) {
           const processText = JSON.stringify(state.process, null, 2) + '\n'
-          const processBytes = new TextEncoder().encode(processText)
           progress?.submitting()
-          await diagnosticPublication(async () => {
-            try { await fs.writeText(processTarget, processText, { kind: 'createIfAbsent' }, signal,
-              { mode: 'workspace-write', workspaceRoot: cwd }) }
-            catch (error) {
-              if (error !== null && typeof error === 'object' && 'code' in error
-                && ['FS_STALE_VERSION', 'FS_NOT_OBSERVED', 'FS_PERMISSION_DENIED', 'FS_SANDBOX_DENIED'].includes(String(error.code))) throw error
-              try {
-                const bytes = await fs.readBytes(processTarget, signal, processBytes.length + 1)
-                if (bytes.length === processBytes.length && bytes.every((byte, index) => byte === processBytes[index])) return
-              }
-              catch { /* Preserve uncertainty about the original preparation write. */ }
-              throw error
-            }
-          }, processTarget, 'writeText')
+          await diagnosticPublication(() => writeConfirmed(fs, processTarget, processText, { kind: 'createIfAbsent' }, signal,
+            { mode: 'workspace-write', workspaceRoot: cwd }, { readSignal: signal }), processTarget, 'writeText')
         }
       }
       progress?.submitting()
       const text = serializeState(state)
-      const prepared = new TextEncoder().encode(text)
-      await diagnosticPublication(async () => {
-        try { await fs.writeText(target, text, { kind: 'replaceIfVersion', version: info.version }, signal, { mode: 'workspace-write', workspaceRoot: cwd }) }
-        catch (error) {
-          if (error !== null && typeof error === 'object' && 'code' in error
-            && ['FS_STALE_VERSION', 'FS_NOT_OBSERVED', 'FS_PERMISSION_DENIED', 'FS_SANDBOX_DENIED'].includes(String(error.code))) throw error
-          // Compare the exact intended timestamp and states while the original writer lock is still held.
-          try {
-            const bytes = await fs.readBytes(target, signal, prepared.length + 1)
-            if (bytes.length === prepared.length && bytes.every((byte, index) => byte === prepared[index])) return
-          }
-          catch { /* An unavailable read cannot establish either publication or refusal. */ }
-          throw error
-        }
-      }, target, 'writeText')
+      await diagnosticPublication(() => writeConfirmed(fs, target, text, { kind: 'replaceIfVersion', version: info.version }, signal,
+        { mode: 'workspace-write', workspaceRoot: cwd }, { readSignal: signal }), target, 'writeText')
       progress?.confirmed({ taskId, operation, status: state.status, stepStates: state.stepStates.map(step => ({ ...step })) })
       return readProject(fs, subprocess, cwd, config, signal)
     }, { waitMs: config.lockWaitMs })

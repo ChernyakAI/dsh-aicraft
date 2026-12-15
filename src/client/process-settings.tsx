@@ -2,10 +2,11 @@
  * FILE: plugin/src/client/process-settings.tsx
  * DESCRIPTION: Edit project processes and role references
  */
+import { settingsIdPattern, settingsIdHtmlPattern } from '../project-settings/identifier.ts'
 import { notice, noticeText, type Notice } from './messages.ts'
 import type { Translator } from './messages.ts'
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
-import { Button,IconEditOutlineRegular,IconTrashOutlineRegular,Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
+import { Button,IconEditOutlineRegular,IconTrashOutlineRegular,Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useEffect,useId,useState,type ReactNode } from 'react'
 import { defaultStepModel,processTemplate } from '../project-settings/templates.ts'
 import type { ProcessDefinition,ProcessDocument,ProcessTemplateLanguage,ProjectSettings,RoleDocument } from '../types.ts'
@@ -40,7 +41,7 @@ export function ProcessSettings({ t, externalRevision, workspaceId, back, projec
   const [id, setId] = useState('')
   const idHint = useId()
   const processFormId = useId()
-  const validId = /^[a-z][a-z0-9-]*$/.test(id)
+  const validId = settingsIdPattern.test(id)
   const invalidId = id.length > 0 && !validId
   const [creating, setCreating] = useState(false)
   const [choosingTemplate, setChoosingTemplate] = useState(false)
@@ -193,7 +194,7 @@ export function ProcessSettings({ t, externalRevision, workspaceId, back, projec
             </div>
             {draft && <>
               {creating && <div style={{ marginBottom: 12 }}>
-                <label style={{ display: 'block' }}>{t('uiProcessID')}<input aria-label={t('uiProcessID')} aria-describedby={idHint} aria-invalid={invalidId} required pattern="[a-z][a-z0-9-]*" value={id} onChange={event => setId(event.target.value)} style={{ ...field, ...(invalidId ? { borderColor: 'var(--aicraft-error, #dc4545)' } : {}) }} placeholder="new-process" /></label>
+                <label style={{ display: 'block' }}>{t('uiProcessID')}<input aria-label={t('uiProcessID')} aria-describedby={idHint} aria-invalid={invalidId} required pattern={settingsIdHtmlPattern} value={id} onChange={event => setId(event.target.value)} style={{ ...field, ...(invalidId ? { borderColor: 'var(--aicraft-error, #dc4545)' } : {}) }} placeholder="new-process" /></label>
                 <p id={idHint} role={invalidId ? 'alert' : undefined} style={{ margin: '4px 0 0', fontSize: 12, color: invalidId ? 'var(--aicraft-error, #dc4545)' : undefined, opacity: invalidId ? 1 : 0.65 }}>{invalidId ? t('invalidProcessId') : ''}{t('processIdHint')}</p>
               </div>}
             </>}

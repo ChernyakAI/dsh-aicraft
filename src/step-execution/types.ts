@@ -2,6 +2,7 @@
  * FILE: plugin/src/step-execution/types.ts
  * DESCRIPTION: Expose the owner-defined data contracts
  */
+import type { OperationProblem, LastConfirmedState } from '../operation-types.ts'
 import type { UiMessage } from '../ui-message.ts'
 /**
  * A model route for one run, independent of DSH's global default.
@@ -76,37 +77,6 @@ export interface CallContext {
 }
 
 /**
- * Known problem and original call identity returned separately from mutation confirmation.
- */
-export interface OperationProblem {
-  code: 'invalid-input' | 'access-denied' | 'not-found' | 'state-conflict' | 'version-conflict' | 'dependency-unavailable' | 'outcome-unknown'
-  message: string
-  uiMessage?: UiMessage
-  cause?: string
-  correlationId: string
-}
-
-/**
- * Address the original object for explicit verification after an unknown outcome.
- */
-export interface VerificationRequest {
-  workspaceId: string
-  taskId: string
-  runId?: string
-  attemptId?: string
-  operation: 'run' | 'task' | 'material'
-  path?: string
-}
-
-/**
- * Separate established confirmation, known refusal and an outcome requiring original-object verification.
- */
-export type OperationResult<T> =
-  | { operationStatus: 'confirmed'; value: T; refreshIssue?: OperationProblem }
-  | { operationStatus: 'rejected'; problem: OperationProblem }
-  | { operationStatus: 'unknown'; problem: OperationProblem; verification: VerificationRequest; lastConfirmedState?: LastConfirmedState }
-
-/**
  * Publication boundaries supplied by the owning operation, never inferred from error text.
  */
 export interface MutationProgress<T> {
@@ -152,17 +122,5 @@ export interface RunObservation {
   result: { content: NativeJson; events: NativeJson[] } | null
 }
 
-/**
- * Previously established public facts, separate from claims about current state.
- */
-export interface LastConfirmedState {
-  taskId?: string
-  status?: 'open' | 'completed' | 'cancelled'
-  currentStep?: string | null
-  attemptId?: string
-  runId?: string
-  stepId?: string
-  sessionId?: string
-  initialAssignmentStatus?: RunObservation['initialOutcome']['state']
-  conversationActivity?: WorkActivity['state']
-}
+
+export type { OperationProblem, VerificationRequest, OperationResult, LastConfirmedState } from '../operation-types.ts'

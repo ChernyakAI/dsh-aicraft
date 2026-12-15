@@ -33,9 +33,8 @@ async function standardDefinition() {
   const baseUrl = pathToFileURL(webManifest).href
   const web = createRequire(webManifest)
   const include = web.resolve('@deepseek-ai/cordis-plugin-include')
-  const { entryListSchema } = await import(pathToFileURL(include).href)
-  const yaml = createRequire(include)('js-yaml') as { load(source: string, options: { schema: unknown }): unknown }
-  const patch = yaml.load(await readFile(new URL('./presets/standard.patch.yml', baseUrl), 'utf8'), { schema: entryListSchema })
+  const { parseEntryYaml } = await import(pathToFileURL(include).href)
+  const patch = parseEntryYaml(await readFile(new URL('./presets/standard.patch.yml', baseUrl), 'utf8'))
   if (!Array.isArray(patch)) throw new Error('The shipped Standard Mode patch is not an entry list')
   const entry = patch.flatMap(change => Array.isArray(change?.insert) ? change.insert : [])
     .find(row => row?.name === '@deepseek-ai/dsh-agent-preset' && row.config?.id === 'standard')

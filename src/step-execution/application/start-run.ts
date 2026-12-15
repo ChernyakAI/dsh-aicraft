@@ -6,7 +6,8 @@ import { ownMessage, withUiMessage } from '../../ui-message.ts'
 import { advanceDispatch, sameAttempt } from '../domain/run-state.ts'
 import type { StartRunDependencies } from '../ports.ts'
 import type { CallContext, LastConfirmedState, OperationProblem, OperationResult, RunObservation, RunRequest, RunView } from '../types.ts'
-import { OperationRefusal, OperationUncertainty, operationProblem, verification } from './observe-run.ts'
+import { OperationRefusal, operationProblem } from '../../operation-problem.ts'
+import { OperationUncertainty, verification } from './observe-run.ts'
 
 function refusedProblem(problem: OperationProblem) {
   const code = problem.code === 'outcome-unknown' ? 'dependency-unavailable' : problem.code

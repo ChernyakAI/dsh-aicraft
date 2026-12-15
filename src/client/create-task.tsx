@@ -2,8 +2,10 @@
  * FILE: plugin/src/client/create-task.tsx
  * DESCRIPTION: Edit task requirements before creation
  */
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { taskActionClass } from './action-styles.ts'
+import { taskIdPattern, taskIdHtmlPattern } from '../task-management/identifier.ts'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { CreateTaskRequest,ProjectView } from 'dsh-aicraft/types'
 import { useState,type ReactNode } from 'react'
 
@@ -25,12 +27,12 @@ export function CreateTaskForm({ project, busy, t, submit, initial }: {
   const [requestText, setRequestText] = useState(initial?.requestText ?? project.requestTemplate)
   const field = { width: '100%', padding: 10, borderRadius: 7, border: '1px solid var(--aicraft-border, #8090a060)', color: 'inherit', background: 'transparent', boxSizing: 'border-box' as const }
   const duplicate = project.task.allTasks.some(task => task.id === taskIdentifier)
-  const validId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(taskIdentifier)
+  const validId = taskIdPattern.test(taskIdentifier)
   return <form onSubmit={(event) => { event.preventDefault(); if (!duplicate && validId) void submit({ taskIdentifier, title,
     processId, requestText }) }} style={{ marginTop: 24 }}>
     <h2 style={{ fontSize: 16 }}>{t('create')}</h2>
     <label htmlFor="aicraft-task-id">{t('taskId')}</label>
-    <input id="aicraft-task-id" required disabled={busy} maxLength={128} pattern="[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}" placeholder="task_name" value={taskIdentifier} onChange={event => setTaskIdentifier(event.target.value)} aria-describedby="aicraft-task-id-hint" aria-invalid={duplicate || (Boolean(taskIdentifier) && !validId)} style={{ ...field, margin: '8px 0' }} />
+    <input id="aicraft-task-id" required disabled={busy} maxLength={128} pattern={taskIdHtmlPattern} placeholder="task_name" value={taskIdentifier} onChange={event => setTaskIdentifier(event.target.value)} aria-describedby="aicraft-task-id-hint" aria-invalid={duplicate || (Boolean(taskIdentifier) && !validId)} style={{ ...field, margin: '8px 0' }} />
     <p id="aicraft-task-id-hint" role={duplicate ? 'alert' : undefined} style={{ fontSize: 12, margin: '0 0 16px', color: duplicate ? 'var(--aicraft-error, #dc4545)' : 'inherit', opacity: duplicate ? 1 : 0.65 }}>{duplicate ? t('reasonTaskDirectoryValue0AlreadyExistsChooseAnotherTaskID', { value0: taskIdentifier }) : t('taskIdHint')}</p>
     <label htmlFor="aicraft-title">{t('title')}</label>
     <input id="aicraft-title" required disabled={busy} value={title} onChange={event => setTitle(event.target.value)} style={{ ...field, margin: '8px 0 16px' }} />
@@ -41,6 +43,6 @@ export function CreateTaskForm({ project, busy, t, submit, initial }: {
     </select>
     <label htmlFor="aicraft-request">{t('requirements')}</label>
     <textarea id="aicraft-request" required disabled={busy} rows={7} value={requestText} onChange={event => setRequestText(event.target.value)} style={{ ...field, margin: '8px 0 16px', resize: 'vertical' }} />
-    <Button type="submit" variant="outline" className="aicraft-task-action" disabled={busy || !validId || duplicate || !title.trim() || !requestText.trim() || !processId}>{t(busy ? 'creating' : 'create')}</Button>
+    <Button type="submit" variant="outline" className={taskActionClass} disabled={busy || !validId || duplicate || !title.trim() || !requestText.trim() || !processId}>{t(busy ? 'creating' : 'create')}</Button>
   </form>
 }

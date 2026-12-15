@@ -71,10 +71,10 @@ export declare const runSchema: z.ZodObject<{
     }, z.core.$strip>>;
     dispatch: z.ZodOptional<z.ZodObject<{
         phase: z.ZodEnum<{
+            rejected: "rejected";
             registered: "registered";
             submitting: "submitting";
             accepted: "accepted";
-            rejected: "rejected";
         }>;
         messageId: z.ZodNullable<z.ZodString>;
         reason: z.ZodNullable<z.ZodString>;

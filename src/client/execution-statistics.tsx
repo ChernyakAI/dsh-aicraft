@@ -3,10 +3,10 @@
  * DESCRIPTION: Display derived execution usage and cost
  */
 import { notice, noticeText, messageText, type Notice, type Translator } from './messages.ts'
-import { IconArchiveOutlineRegular, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconArchiveOutlineRegular, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Fragment, useEffect,useState } from 'react'
 import type { ExecutionStatistics as Statistics,StatisticsBucket,StatisticsModel,TimingAvailability } from '../types.ts'
-import { addTotals } from '../execution-accounting/totals.ts'
+import { chatUsageRows, totalCost, deepSeekBuckets, deepSeekCost, tariffCategories, type ChatUsageRow } from '../execution-accounting/breakdown.ts'
 import type { StatisticsCost, StatisticsTotals } from '../execution-accounting/types.ts'
 
 export interface StatisticsProps {
@@ -50,8 +50,8 @@ export function ExecutionStatistics({ t,workspaceId,taskId,active,revision,load,
   },[workspaceId,taskId,active,revision,load,includeCost,costEpoch])
   const s = statistics?.data
   const showCost = Boolean(s && includeCost && statistics?.costEpoch === costEpoch && s.costState !== 'disabled')
-  const deepSeek = showCost ? s?.cost?.buckets.filter(bucket => bucket.provider === 'deepseek-official') ?? [] : []
-  const dsCost = showCost ? deepSeek.reduce((sum, { cost }) => sum + cost.uncachedCost + cost.cacheCost + cost.outputCost, 0) : undefined
+  const deepSeek = showCost ? deepSeekBuckets(s?.cost?.buckets ?? []) : []
+  const dsCost = showCost ? deepSeekCost(deepSeek) : undefined
   const dsMoney = dsCost === undefined ? undefined : dsCost > 0 && dsCost < 1000 ? '<0.000001$'
     : `${new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(dsCost / 1e9)}$`
   const displayedCost = s?.costState !== 'unavailable' ? dsMoney
@@ -73,7 +73,7 @@ export function ExecutionStatistics({ t,workspaceId,taskId,active,revision,load,
 
 const tokens=(value:number,unknown:number,requests:number,t:Translator)=>value>0||!unknown||requests>unknown?number(value):t('na')
 const priced=(s:StatisticsCost)=>s.priced>0
-const cost=(s:StatisticsCost,requests:number,t:Translator)=>priced(s)?money(s.uncachedCost+s.cacheCost+s.outputCost):s.local===requests&&requests>0&&!s.unknownPrice?t('local'):t('na')
+const cost=(s:StatisticsCost,requests:number,t:Translator)=>priced(s)?money(totalCost(s)):s.local===requests&&requests>0&&!s.unknownPrice?t('local'):t('na')
 /**
  * Render available model usage and tariff labels with the existing unavailable-value notation.
  */
@@ -86,7 +86,7 @@ function StatisticsDetails({ t,statistics:s,showCost,error,steps,archivedSession
   archivedSessionIds: readonly string[]
 }){
   const models=s.models
-  const deepseek=showCost?s.cost?.buckets.filter(b=>b.provider==='deepseek-official')??[]:[]
+  const deepseek=showCost?deepSeekBuckets(s.cost?.buckets??[]):[]
   const tableStyle={ width:'100%',borderCollapse:'collapse' as const,fontSize:12,textAlign:'left' as const }
   const cellStyle={ padding:'8px',borderBottom:'1px solid var(--aicraft-border-subtle, #8090a030)',verticalAlign:'top' as const }
   return <div style={{ maxHeight:'70vh',overflow:'auto' }}>
@@ -135,7 +135,7 @@ function StatisticsDetails({ t,statistics:s,showCost,error,steps,archivedSession
         <tbody>{s.chats.map((chat)=>{
           const buckets=showCost?chat.cost?.buckets??[]:[]
           const models=chat.models.map(model=>({ model,
-            rows:chatUsageRows(model,buckets.filter(b=>b.provider===model.provider&&b.model===model.model)) }))
+            rows:chatUsageRows(model,buckets,showCost) }))
           const compact=models.length===1&&models[0].rows.length===1?models[0]:undefined
           const onlyModel=compact?.model
           const sameRunModel=onlyModel?.provider===chat.run.model.provider&&onlyModel?.model===chat.run.model.model
@@ -221,30 +221,13 @@ function MetricCells({ t,totals:s,combinedInput=false,showCost,price }:{
  */
 function TariffCells({ t,bucket:b }:{ t:Translator;bucket:StatisticsBucket }){
   const { totals:s, cost:price }=b
-  const categories=[
-    { key:'uncached',value:s.input-s.cacheRead,unknown:s.unknownCache||s.unknownUsage,amount:price.uncachedCost },
-    { key:'cached',value:s.cacheRead,unknown:s.unknownCache,amount:price.cacheCost },
-    { key:'output',value:s.output,unknown:s.unknownOutput,amount:price.outputCost },
-    { key:'total',value:s.total,unknown:s.unknownUsage,amount:price.uncachedCost+price.cacheCost+price.outputCost },
-  ]
+  const categories=tariffCategories(b)
   return <>{categories.map(category=><td key={category.key} data-tariff-category={category.key} style={cellStyle}>
     <span data-tariff-tokens>{tokens(category.value,category.unknown,s.requests,t)}</span>
     <small data-tariff-cost style={{ display:'block',opacity:.75 }}>{priced(price)?money(category.amount):t('na')}</small>
   </td>)}</>
 }
 const tariffPeriod=(b:StatisticsBucket,t:Translator)=>b.period==='peak'?t('peak'):b.period==='off-peak'?t('offPeak'):t('unavailable')
-interface ChatUsageRow { totals: StatisticsTotals; bucket?: StatisticsBucket; price?: StatisticsCost }
-
-/** Keep the usage outside the tariff buckets in a separate row without assigning it a period.
- */
-function chatUsageRows(model:StatisticsModel,buckets:StatisticsBucket[]):ChatUsageRow[]{
-  if(!buckets.length)return [{ totals:model.totals,price:model.cost }]
-  const rows:ChatUsageRow[]=buckets.map(bucket=>({ totals:bucket.totals,bucket,price:bucket.cost }))
-  const remainder=buckets.reduce((totals,bucket)=>addTotals(totals,bucket.totals,-1),model.totals)
-  if(remainder.requests>0)rows.push({ totals:remainder })
-  return rows
-}
-
 /** Display model identity and timing once across the usage rows of that model.
  */
 function ChatModelRows({ t,model,rows,showCost }:{ t:Translator;model:StatisticsModel;rows:ChatUsageRow[];showCost:boolean }){

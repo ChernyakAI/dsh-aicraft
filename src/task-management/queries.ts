@@ -4,7 +4,7 @@
  */
 import { validate } from '../validation.ts'
 import { ownMessage, withUiMessage, messageOf, externalMessage } from '../ui-message.ts'
-import { OperationRefusal } from '../step-execution/application/observe-run.ts'
+import { OperationRefusal } from '../operation-problem.ts'
 import { diagnosticOperation, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
 import type { FileSystem, FsVersion } from '@deepseek-ai/dsh-fs'
 import { z } from 'zod'

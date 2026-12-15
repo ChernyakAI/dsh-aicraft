@@ -41,7 +41,15 @@ Shared sections of a new input prompt use the demo process language. Manual and 
 
 Task settings, requirements, states, and artifacts are stored in the `.aicraft/` directory of your project. You can track them in Git alongside the source code. The plugin does not create branches, commit, or merge changes. The bottom panel shows the project and task paths and Git branches.
 
-Only one open task is allowed in the current project state. Use separate branches or working directories for parallel tasks. If a merge leaves several tasks open, commands that modify data are blocked; return to the required task's branch or reconcile the task states.
+AICraft lets you work on multiple open tasks in different branches or working directories. Separate directories with independent `.aicraft/` files let you work on tasks simultaneously. Within one directory, you work on tasks in turn by switching branches.
+
+The limit applies to the selected working directory: the files available there must contain only one open task. Tasks stored in other branches and absent from this directory are not counted.
+
+For example, branch A contains the open task “Update the report”, and branch B contains the open task “Fix the import”. If each branch contains files for only its own open task, AICraft sees the corresponding task when you switch between these branches. Switching branches does not itself close the task in the other branch. Neither the current branch name nor the task's recorded creation branch (`createdBranch`) filters tasks: the files actually available are what count. If both open tasks' files remain in the directory, changing the branch name will not resolve the conflict.
+
+A working directory has one current file state at a time. Switching branches in that directory lets you work with their states in turn. For simultaneous work, use separate working directories with independent `.aicraft/` files, such as separate repository clones, and select the required directory in the AICraft panel's Project field. The limit is checked against the current state of each selected directory.
+
+If a merge or another file change leaves several open tasks available in the selected directory, AICraft lists them and blocks commands that modify data. Available materials remain readable. Different `createdBranch` values do not resolve this conflict. Outside AICraft, restore a file state with one available open task or reconcile the saved task states, then refresh the panel. AICraft does not automatically choose a task or close the others.
 
 The panel updates automatically. Use **Refresh task** if needed. Usage statistics update after execution finishes; open **Detailed usage** for details.
 

@@ -1,7 +1,3 @@
-/**
- * FILE: plugin/src/task-management/schemas.ts
- * DESCRIPTION: Validate the owning module data and inputs
- */
 import { z } from 'zod';
 /** Agreed task state; process snapshots and executor links live separately. */
 export declare const stateSchema: z.ZodObject<{

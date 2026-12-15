@@ -12,7 +12,7 @@ export { Config } from './dsh-integration/config.ts'
 export { AicraftService } from './dsh-integration/service.ts'
 export type { CreateTaskRequest,TaskCreationConfirmation,TaskCreationCheck,ProcessView,ProjectView,StepView,TaskSnapshot,TaskView } from './types.ts'
 
-// Loader's owner-scoped event is a host integration contract in DSH 0.2.2-rc.5.
+// Loader's owner-scoped event is a host integration contract in DSH.
 declare module '@deepseek-ai/cordis' {
   interface Events { 'loader/volatile-update'(paths: readonly (readonly string[])[]): void }
 }

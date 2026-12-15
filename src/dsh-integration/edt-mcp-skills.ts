@@ -10,9 +10,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { bundledSkillSources, hostRequire } from './edt-mcp-preset.ts'
-import type { BundledEdtMcpSkill } from './mcp-profile-data.ts'
-
-interface DiscoveryContext { get(name: string): undefined; logger: { warn(message: string): void } }
+import type { BundledEdtMcpSkill } from '../mcp-access/mcp-profile-data.ts'
 
 /** Resolve the same native package-only provider for the preset and the settings catalog.*/
 export async function loadEdtSkillProvider() {
@@ -20,7 +18,7 @@ export async function loadEdtSkillProvider() {
   const web = createRequire(host.resolve('@deepseek-ai/dsh-web-app/package.json'))
   const entry = web.resolve('@deepseek-ai/dsh-skill-filesystem')
   const { FileSystemSkillProvider } = await import(pathToFileURL(entry).href) as {
-    FileSystemSkillProvider: new (ctx: Context | DiscoveryContext, control: SkillProviderControl,
+    FileSystemSkillProvider: new (ctx: Context, control: SkillProviderControl,
       config: { providerName: string; bundledSkillDir: string; includeDefaultRoots: boolean; watch: boolean }) => {
       name: string
       list(options: SkillLookupOptions): Promise<SkillCandidate[] | SkillProviderObservation>
@@ -34,20 +32,25 @@ export async function loadEdtSkillProvider() {
 /**
  * Discover the installed package independently of any chat and retain rejected-file diagnostics.
  */
-export async function readEdtMcpSkills(): Promise<BundledEdtMcpSkill[]> {
+export async function readEdtMcpSkills(ctx: Context): Promise<BundledEdtMcpSkill[]> {
   const { FileSystemSkillProvider, entry } = await loadEdtSkillProvider()
   const yaml = createRequire(entry)('yaml') as { parse(source: string): unknown }
   const result = new Map<string, BundledEdtMcpSkill>()
   for (const { connectionType, ...source } of bundledSkillSources) {
     const issues: string[] = []
-    // DSH rc.5 also examines COMMON.md, the EDT-MCP skills' shared resource.
+    // DSH also examines COMMON.md, the EDT-MCP skills' shared resource.
     const commonRulesWarning = connectionType === 'edt-mcp'
       ? `skill file ${join(source.bundledSkillDir, 'COMMON.md')} ignored: missing YAML frontmatter`
       : undefined
-    const provider = new FileSystemSkillProvider({ get: () => undefined, logger: { warn(message: string) {
-      if (message !== commonRulesWarning) issues.push(message)
-    } } }, { signal: new AbortController().signal, invalidate() {} }, { ...source, includeDefaultRoots: false, watch: false })
+    // The native provider registers environment dependencies separately from its file watchers.
+    const scope = ctx.plugin(function packagedSkillDiscovery() {})
+    let provider: InstanceType<typeof FileSystemSkillProvider> | undefined
     try {
+      const discovery = (await scope).ctx.extend({ logger: { warn(message: string) {
+        if (message !== commonRulesWarning) issues.push(message)
+      } } })
+      provider = new FileSystemSkillProvider(discovery, { signal: new AbortController().signal, invalidate() {} },
+        { ...source, includeDefaultRoots: false, watch: false })
       const observation = await provider.list({})
       if (issues.length || !Array.isArray(observation) && !observation.complete) {
         throw new Error(issues.join('\n') || 'The native packaged skill discovery is incomplete')
@@ -63,7 +66,8 @@ export async function readEdtMcpSkills(): Promise<BundledEdtMcpSkill[]> {
         result.set(name, { name, description, ...(link.repository === undefined ? {} : { repository: link.repository }) })
       }
     } finally {
-      await provider.dispose()
+      try { await provider?.dispose() }
+      finally { await scope.dispose() }
     }
   }
   return [...result.values()].sort((left, right) => left.name.localeCompare(right.name))

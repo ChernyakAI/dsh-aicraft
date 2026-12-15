@@ -18,11 +18,13 @@ import { randomUUID } from 'node:crypto'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import type { ExecutionAdmission, ExecutionRuntime, PreparedRun } from '../../step-execution/ports.ts'
 import type { CallContext, CallerRef, OperationResult, RunModel, RunView } from '../../step-execution/types.ts'
-import { OperationRefusal, operationProblem, verification } from '../../step-execution/application/observe-run.ts'
+import { OperationRefusal, operationProblem } from '../../operation-problem.ts'
+import { verification } from '../../step-execution/application/observe-run.ts'
 import type { NativeWorkObservation } from './activity.ts'
 import { diagnosticAccepted, diagnosticEvent, diagnosticFailure } from '../diagnostics.ts'
 import { sameModel } from '../../step-execution/domain/run-state.ts'
-import { unavailableEdtPresetPermission, unavailableEdtPresetProfile, type LaunchProfileFence } from '../mcp-profile.ts'
+import { unavailableEdtPresetPermission, unavailableEdtPresetProfile, type McpProfile } from '../../mcp-access/mcp-profile.ts'
+export type LaunchProfile = Pick<McpProfile, 'launchPermission' | 'fenceLaunch'>
 type ExecutorPreset = 'standard' | 'aicraft-edt-mcp'
 
 // Cordis re-creates traced wrappers; compare their documented original targets.
@@ -36,6 +38,7 @@ const nativeRefusal = (error: unknown, codes: string[]): boolean => error !== nu
 
 interface NativeAdmission {
   context: CallContext
+  profile?: LaunchProfile
   services: unknown[]
   sessionId: string
   preset: ExecutorPreset | null
@@ -68,9 +71,7 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
     private readonly readCurrentStage: (context: CallContext, run: RunView,
       signal: AbortSignal) => Promise<{ model: RunModel }>,
     private readonly resolveModel: (model: RunModel, signal: AbortSignal) => Promise<RunModel>,
-    private readonly isEdtPresetAllowed?: () => Promise<boolean | null>,
-    private readonly fenceEdtLaunch?: LaunchProfileFence,
-    private readonly profileOwner?: () => unknown,
+    private readonly profileOwner?: () => LaunchProfile | undefined,
   ) {
     this.archivedSessions = new Set(ctx.workspaceRegistry?.archivedSessionIds ?? [])
     ctx.on('domain/changed', (change) => {
@@ -150,18 +151,18 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
    * Validate the installed host composition and actual caller before native admission.
    */
   private services(context: CallContext): unknown[] {
-    const required = ['agents', 'agentPresets', 'sessionProjections', 'sessionPersistence', 'sessionQuery', 'agentLoop']
+    const required = ['agents', 'agentPresets', 'sessionData', 'sessionProjections', 'sessionPersistence', 'sessionQuery', 'agentLoop']
     const services = required.map(name => this.ctx.get(name))
     const missing = required.filter((_name, index) => !services[index])
     if (missing.length) throw withUiMessage(new OperationRefusal('dependency-unavailable', `The host is missing required native execution services: ${missing.join(', ')}`), ownMessage({ key: 'reasonTheHostIsMissingRequiredNativeExecutionServicesValue0', params: { value0: missing.join(', ') } }))
     if (typeof this.trackStatistics !== 'function') throw withUiMessage(new OperationRefusal('dependency-unavailable', 'Early executor accounting is unavailable'), ownMessage({ key: 'reasonEarlyExecutorAccountingIsUnavailable' }))
-    services.push(this.trackStatistics, this.ctx.get('profileContext'), this.ctx.get('llm'), this.ctx.get('sessionTitle'), this.profileOwner?.())
+    services.push(this.trackStatistics, this.ctx.get('profileContext'), this.ctx.get('llm'), this.ctx.get('sessionTitle'))
     if (context.source === 'agent') {
       const caller = context.callerRef && this.resolveCaller(context.callerRef)
       if (!caller || this.ctx.agents.get(caller.session.id) !== caller || caller.session.id !== context.callerSessionId) throw withUiMessage(new OperationRefusal('access-denied', 'The actual calling agent is no longer live'), ownMessage({ key: 'reasonTheActualCallingAgentIsNoLongerLive' }))
       const runtime = this.ctx.get('subagents'), provider = runtime?.getProvider('spawn')
       if (!provider || provider.name !== 'spawn') throw withUiMessage(new OperationRefusal('dependency-unavailable', 'The host must provide the exact spawn backend'), ownMessage({ key: 'reasonTheHostMustProvideTheExactSpawnBackend' }))
-      if (typeof provider.prepareContinuable !== 'function') throw withUiMessage(new OperationRefusal('dependency-unavailable', 'The spawn backend cannot prepare a continuable executor'), ownMessage({ key: 'reasonTheSpawnBackendCannotPrepareAContinuableExecutor' }))
+      if (provider.continuable !== true) throw withUiMessage(new OperationRefusal('dependency-unavailable', 'The spawn backend cannot prepare a continuable executor'), ownMessage({ key: 'reasonTheSpawnBackendCannotPrepareAContinuableExecutor' }))
       if (provider.inheritsParentContext !== false) throw withUiMessage(new OperationRefusal('dependency-unavailable', 'The spawn backend does not guarantee a fresh conversation'), ownMessage({ key: 'reasonTheSpawnBackendDoesNotGuaranteeAFreshConversation' }))
       if (provider.capabilities?.agentOptions !== true) throw withUiMessage(new OperationRefusal('dependency-unavailable', 'The spawn backend cannot select explicit executor model options'), ownMessage({ key: 'reasonTheSpawnBackendCannotSelectExplicitExecutorModelOptions' }))
       if (provider.capabilities?.agentPreset !== true) throw withUiMessage(new OperationRefusal('dependency-unavailable', 'The spawn backend cannot select an explicit executor preset'),
@@ -177,9 +178,10 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
     signal.throwIfAborted()
     const identity = {}, services = this.services(context)
     const sessionId = `session-${randomUUID()}`
-    const preset = await this.resolvePreset()
+    const profile = this.profileOwner?.()
+    const preset = await this.resolvePreset(profile)
     if (preset !== null) await this.requireAvailablePreset(preset)
-    const token: NativeAdmission = { context, services, sessionId, preset, accountingFailed: false }
+    const token: NativeAdmission = { context, services, sessionId, preset, profile, accountingFailed: false }
     token.unlisten = this.ctx.on('agent/created', async ({ agent }) => {
       if (agent.session.id !== sessionId || !token.prepared) return undefined
       try {
@@ -199,8 +201,8 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
   }
 
   /** Apply the profile permission to a new executor only.*/
-  private async resolvePreset(): Promise<ExecutorPreset | null> {
-    const allowed = await this.isEdtPresetAllowed?.()
+  private async resolvePreset(profile?: LaunchProfile): Promise<ExecutorPreset | null> {
+    const allowed = await profile?.launchPermission()
     if (allowed == null) return null
     return allowed ? 'aicraft-edt-mcp' : 'standard'
   }
@@ -226,13 +228,6 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
     catch (error) { this.ctx.get('logger')?.warn(`AICraft creation listener release failed: ${String(error)}`) }
   }
 
-  /** Require a current profile owner to check permission through native dispatch.*/
-  private dispatchLaunch<T>(signal: AbortSignal,
-    dispatch: (allowed: boolean, verify: () => Promise<void>, isCurrent?: () => boolean) => Promise<T>): Promise<T> {
-    if (!this.fenceEdtLaunch) throw unavailableEdtPresetProfile()
-    return this.fenceEdtLaunch(signal, dispatch)
-  }
-
   /** Dispatch the prepared launch through its admitted native execution path.
    */
   async start(context: CallContext, prepared: PreparedRun, signal: AbortSignal): Promise<OperationResult<{ messageId: string }>> {
@@ -246,7 +241,9 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
       if (run.sessionId !== token.sessionId) throw withUiMessage(new OperationRefusal('state-conflict', 'The reserved executor identity changed before dispatch'), ownMessage({ key: 'reasonTheReservedExecutorIdentityChangedBeforeDispatch' }))
       // Persist the refusal for the original attempt through the normal dispatch result.
       if (token.preset === null) throw unavailableEdtPresetPermission()
-      await this.requireAvailablePreset(token.preset)
+      if (!token.profile) throw unavailableEdtPresetProfile()
+      const preset = token.preset
+      await this.requireAvailablePreset(preset)
       if (!sameModel(await this.resolveModel(prepared.originalModel, signal), run.model)) {
         throw withUiMessage(new OperationRefusal('version-conflict', 'The resolved model changed during launch preparation'),
           ownMessage({ key: 'reasonResolvedModelChangedDuringLaunch' }))
@@ -256,19 +253,14 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
           : { reasoningEffort: ReasoningEffortId(run.model.reasoningEffort) }) }
       const sessionId = brandString<SessionId>(run.sessionId)
       /** Recheck the saved route and profile before handing the prepared executor to DSH.*/
-      const dispatch = async (allowed: boolean, verifyProfile?: () => Promise<void>, isCurrentProfile?: () => boolean) => {
+      const dispatch = async (verifyProfile: () => Promise<void>) => {
         const stage = await this.readCurrentStage(context, run, signal)
         if (run.request?.modelOverride === null && !sameModel(stage.model, prepared.originalModel)) {
           throw withUiMessage(new OperationRefusal('version-conflict', 'The stage model assignment changed during launch preparation'),
             ownMessage({ key: 'reasonTheStageModelAssignmentChangedDuringLaunchPreparation' }))
         }
-        await verifyProfile?.()
-        const preset = allowed ? 'aicraft-edt-mcp' : 'standard'
-        if (preset !== token.preset) {
-          throw withUiMessage(new OperationRefusal('version-conflict', 'The profile permission for EDT-MCP changed during launch preparation'),
-            ownMessage({ key: 'reasonEdtPresetPermissionChangedDuringLaunch' }))
-        }
-        if (isCurrentProfile && !isCurrentProfile()) {
+        await verifyProfile()
+        if (token.profile !== this.profileOwner?.()) {
           throw withUiMessage(new OperationRefusal('dependency-unavailable', 'The active EDT-MCP profile changed during launch preparation'),
             ownMessage({ key: 'reasonEdtPresetProfileChangedDuringLaunch' }))
         }
@@ -303,7 +295,7 @@ export class NativeExecutionRuntime implements ExecutionRuntime {
         void pending.catch(() => undefined)
         return { kind: 'panel' as const, pending }
       }
-      const native = await this.dispatchLaunch(signal, dispatch)
+      const native = await token.profile.fenceLaunch(signal, preset === 'aicraft-edt-mcp', dispatch)
       if (native.kind === 'agent') {
         const activation = await native.pending
         diagnosticEvent('native.execution-accepted', { messageId: activation.messageId, callId: context.callId,

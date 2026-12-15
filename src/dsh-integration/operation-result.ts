@@ -3,8 +3,8 @@
  * DESCRIPTION: Adapt owner-reported publication boundaries to the common Remote and tool result
  */
 import { ownMessage, withUiMessage } from '../ui-message.ts'
-import type { CallContext, LastConfirmedState, MutationProgress, OperationProblem, OperationResult, VerificationRequest } from '../step-execution/types.ts'
-import { OperationRefusal, operationProblem } from '../step-execution/application/observe-run.ts'
+import type { CallContext, LastConfirmedState, MutationProgress, OperationResult, VerificationRequest } from '../step-execution/types.ts'
+import { OperationRefusal, operationProblem } from '../operation-problem.ts'
 
 /**
  * Preserve confirmation independently of errors during later refresh or lock release.
@@ -40,21 +40,4 @@ export async function mutationResult<T>(context: CallContext, verification: Veri
 export async function readResult<T>(context: CallContext, read: () => Promise<T>): Promise<OperationResult<T>> {
   try { return { operationStatus: 'confirmed', value: await read() } }
   catch (error) { return { operationStatus: 'rejected', problem: { ...operationProblem(context, error), code: error instanceof OperationRefusal ? error.code : 'dependency-unavailable' } } }
-}
-
-/**
- * Presentation consumes the union without changing its meaning or retrying.
- */
-export function requireConfirmation<T>(result: OperationResult<T>): T {
-  if (result.operationStatus === 'confirmed') return result.value
-  throw new OperationPresentationError(result.problem, result.operationStatus === 'unknown' ? result.verification : undefined)
-}
-
-/**
- * Present a known problem with the original read address when the mutation outcome is unknown.
- */
-export class OperationPresentationError extends Error {
-  constructor(readonly problem: OperationProblem, readonly verification?: VerificationRequest) {
-    super(verification ? `${problem.message} Outcome unknown. Read the original ${verification.operation}; do not repeat the change.` : problem.message)
-  }
 }

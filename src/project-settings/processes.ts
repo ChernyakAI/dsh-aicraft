@@ -2,6 +2,8 @@
  * FILE: plugin/src/project-settings/processes.ts
  * DESCRIPTION: Read and save project process definitions
  */
+import { settingsIdPattern } from './identifier.ts'
+import { writeConfirmed } from '../dsh-integration/file-write.ts'
 import { validate } from '../validation.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
 import { diagnosticAccepted, diagnosticOperation, diagnosticPublication, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
@@ -11,7 +13,7 @@ import { parse,type ParseError } from 'jsonc-parser'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { assertProjectWritable } from '../task-management/queries.ts'
-import { readMaterial,targetFor } from '../work-materials/materials.ts'
+import { readMaterial,targetFor,verifyMaterialWrite } from '../work-materials/materials.ts'
 import { text } from './project.ts'
 import { projectRulesFile } from './rules.ts'
 import { processDraftSchema,processSchema } from './schemas.ts'
@@ -22,7 +24,7 @@ import type { ProcessDefinition,ProcessDocument,ProcessTemplateLanguage } from '
  * Validate process identifiers before constructing project-relative paths.
  */
 export function identifier(id: string): void {
-  if (typeof id !== 'string' || id !== id.trim() || !/^[a-z][a-z0-9-]*$/.test(id)) throw diagnosticRejection(withUiMessage(new Error('Use a lowercase identifier with letters, digits and hyphens'), ownMessage({ key: 'reasonUseALowercaseIdentifierWithLettersDigitsAndHyphens' })))
+  if (typeof id !== 'string' || id !== id.trim() || !settingsIdPattern.test(id)) throw diagnosticRejection(withUiMessage(new Error('Use a lowercase identifier with letters, digits and hyphens'), ownMessage({ key: 'reasonUseALowercaseIdentifierWithLettersDigitsAndHyphens' })))
 }
 
 /**
@@ -90,8 +92,12 @@ export async function saveProcess(
       if (new TextEncoder().encode(text).length > 2 * 1024 * 1024) throw diagnosticRejection(withUiMessage(new Error('Process template is too large'), ownMessage({ key: 'reasonProcessTemplateIsTooLarge' })))
       diagnosticAccepted(merged)
       for (const role of missing) await diagnosticPublication(() => fs.writeText(role.target, role.text, { kind: 'createIfAbsent' }, signal, { mode: 'workspace-write', workspaceRoot: cwd }), role.target, 'writeText')
-      await diagnosticPublication(() => fs.writeText(target, text, version === null ? { kind: 'createIfAbsent' } : { kind: 'replaceIfVersion', version: version as FsVersion }, signal, { mode: 'workspace-write', workspaceRoot: cwd }), target, 'writeText')
-      return readProcess(fs, cwd, id, signal)
+      const saved = await diagnosticPublication(() => writeConfirmed(fs, target, text, version === null
+        ? { kind: 'createIfAbsent' } : { kind: 'replaceIfVersion', version: version as FsVersion }, signal,
+      { mode: 'workspace-write', workspaceRoot: cwd }, { readSignal: signal,
+        verify: read => verifyMaterialWrite(fs, cwd, path, target, signal, read),
+      }), target, 'writeText')
+      return { id, definition: definition(text), version: saved.version! }
     }, { waitMs: waitMs })
 
   })

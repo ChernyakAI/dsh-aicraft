@@ -20,6 +20,12 @@ When creating a task, you select a suitable process with sequential stages. AICr
 
 ## Getting started
 
+AICraft lets you work on multiple open tasks in different branches or working directories. Separate directories with independent `.aicraft/` files let you work on tasks simultaneously. Within one directory, you work on tasks in turn by switching branches.
+
+The limit applies to the selected working directory: the files available there must contain only one open task. Tasks stored in other branches and absent from this directory are not counted.
+
+[See Data, Git, and usage statistics for details.](docs/usage.en.md#data-git-and-usage-statistics)
+
 1. Open your project in DSH and select it in the **Project** field of the plugin panel.
 2. Click **Init new AICraft project**. Choose to create a new process or start from a bundled example.
 3. In **Project settings**, describe the shared **Project rules**, define the **Roles**, and configure the work steps (**Steps**).
@@ -27,13 +33,13 @@ When creating a task, you select a suitable process with sequential stages. AICr
 5. On the **Steps** tab, open the current step's menu. Use **Input prompt** to review the executor's assignment and save any changes you need.
 6. Select the step's model and click **Run**. Results appear in the executor's chat; created files are available on the **Artifacts** tab.
 7. Review the result. If more work is needed, continue the chat or run the step again. Once you accept the step, select **Complete** to move to the next one.
-8. When the task is complete, click **Finish Task**. The task, chats, and artifacts are preserved. If needed, reopen the completed task with **Reopen Task**, provided there is no other open task in the project (branch).
+8. When the task is complete, click **Finish Task**. The task, chats, and artifacts are preserved. If needed, reopen the completed task with **Reopen Task**, provided there is no other open task in the current state of the selected working directory and no task executors are active in that directory.
 
 [Additional information about using the plugin.](docs/usage.en.md)
 
 ## Installation
 
-Requires [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) **>=0.2.2-rc.5**. Choose an installation method:
+Requires [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) **>=0.3.0-rc.2**. Choose an installation method:
 
 - **Discover** — add the AICraft catalog, find the plugin and click **Install** for the suggested compatible version.
 - **npm** — enter `dsh-aicraft` in **Plugins → Add plugin**. Use `dsh-aicraft@<version>` for a specific release.

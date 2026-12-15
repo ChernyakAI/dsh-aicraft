@@ -2,6 +2,7 @@
  * FILE: plugin/src/project-settings/schemas.ts
  * DESCRIPTION: Validate the owning module data and inputs
  */
+import { settingsIdPattern } from './identifier.ts'
 import { z } from 'zod'
 import { modelAssignmentSchema } from '../step-execution/schemas.ts'
 import { defaultStepModel } from './templates.ts'
@@ -12,10 +13,10 @@ export const processDraftSchema = z.object({
   language: z.enum(['ru', 'en']).optional(),
   name: z.string().min(1),
   steps: z.array(z.object({
-    id: z.string().regex(/^[a-z][a-z0-9-]*$/),
+    id: z.string().regex(settingsIdPattern),
     title: z.string().min(1),
     description: z.string().refine(text => text.trim().length > 0, { params: { uiMessage: { key: 'descriptionRequired' } } }).optional(),
-    role: z.string().regex(/^[a-z][a-z0-9-]*$/),
+    role: z.string().regex(settingsIdPattern),
     model: modelAssignmentSchema.nullable().optional().transform(model => model ?? defaultStepModel()),
   }).passthrough().transform((step) => {
     // Removed assignments must not survive as additional route metadata.

@@ -3,8 +3,8 @@
  * DESCRIPTION: Select registered projects and saved tasks
  */
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { IconCheckCircleOutlineRegular,IconCheckOutlineRegular,IconChevronDownOutlineRegular,IconListPenOutlineRegular,IconStopFillRegular,Menu,Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { IconCheckCircleOutlineRegular,IconCheckOutlineRegular,IconChevronDownOutlineRegular,IconListPenOutlineRegular,IconStopFillRegular,Menu,Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ProjectPresence,TaskView } from 'dsh-aicraft/types'
 import { useState,type ReactNode } from 'react'
 
@@ -41,6 +41,19 @@ export function ProjectPicker({ projects, presence, selectedId, busy, t, select 
     </div>
   </div>
 }
+/** Size the scrolling viewport and rows of the portal menu.
+ */
+export const taskMenuStyles = `
+.aicraft-task-menu > [role="presentation"] {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.aicraft-task-menu [role="menuitem"] {
+  height: 52px;
+  box-sizing: border-box;
+}
+`
+
 /** Browse task history without changing the project's open task. */
 export function TaskPicker({ tasks, selectedId, busy, t, select, create, canCreate }: {
   tasks: TaskView[]

@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { ProjectConfig } from '../config.ts';
 import type { CallContext, CallerRef, MessageRef, OperationResult, RunModel, RunObservation, RunView } from '../../step-execution/types.ts';
-import type { LaunchProfileFence } from '../mcp-profile.ts';
+import { type LaunchProfile } from './runtime.ts';
 /**
  * Connect shared launch and observation operations to their project and native owners.
  */
@@ -14,7 +14,7 @@ export declare class ExecutionApplication {
     private readonly work;
     private readonly reader;
     private readonly runtime;
-    constructor(ctx: Context, config: ProjectConfig, track: ((agent: Agent) => Promise<void>) | undefined, resolveModel: (model: RunModel, signal: AbortSignal) => Promise<RunModel>, caller: (ref: CallerRef) => Agent | undefined, isEdtPresetAllowed?: () => Promise<boolean | null>, fenceEdtLaunch?: LaunchProfileFence, profileOwner?: () => unknown);
+    constructor(ctx: Context, config: ProjectConfig, track: ((agent: Agent) => Promise<void>) | undefined, resolveModel: (model: RunModel, signal: AbortSignal) => Promise<RunModel>, caller?: (ref: CallerRef) => Agent | undefined, profileOwner?: () => LaunchProfile | undefined);
     /**
      * Admit task mutations using live work, excluding only the actual caller's current turn.
      */

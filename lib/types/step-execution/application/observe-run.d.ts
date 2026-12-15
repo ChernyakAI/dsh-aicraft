@@ -1,12 +1,5 @@
 import type { ConversationReader, RunStore } from '../ports.ts';
-import type { CallContext, MessageRef, OperationProblem, OperationResult, RunObservation, RunView, VerificationRequest } from '../types.ts';
-/**
- * Only an explicitly established refusal can be reported as rejected.
- */
-export declare class OperationRefusal extends Error {
-    readonly code: Exclude<OperationProblem['code'], 'outcome-unknown'>;
-    constructor(code: Exclude<OperationProblem['code'], 'outcome-unknown'>, message: string, options?: ErrorOptions);
-}
+import type { CallContext, MessageRef, OperationResult, RunObservation, RunView, VerificationRequest } from '../types.ts';
 /**
  * A preparation-side write may have happened even though no Run was registered.
  */
@@ -14,10 +7,6 @@ export declare class OperationUncertainty extends Error {
     readonly verification: VerificationRequest;
     constructor(message: string, verification: VerificationRequest, options?: ErrorOptions);
 }
-/**
- * Keep the typed problem, original cause and call identity in the common operation result.
- */
-export declare function operationProblem(context: CallContext, error: unknown): OperationProblem;
 export declare function verification(context: CallContext, taskId: string, selector: {
     runId?: string;
     attemptId?: string;

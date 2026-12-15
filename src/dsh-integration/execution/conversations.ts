@@ -8,7 +8,7 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
 import { createHash } from 'node:crypto'
 import type { ConversationReader, WorkObservation } from '../../step-execution/ports.ts'
 import type { CallContext, MessageRef, NativeJson, RunObservation, RunView } from '../../step-execution/types.ts'
-import { OperationRefusal } from '../../step-execution/application/observe-run.ts'
+import { OperationRefusal } from '../../operation-problem.ts'
 import { NativeSessionReader, type NativeConversationCut } from './session-reader.ts'
 
 const messageEvents = new Set(['user/message', 'assistant/message', 'tool/call', 'tool/result', 'tool/ptc-dispatch', 'agent/inbox/spliced', 'turn/start', 'turn/end', 'step/start', 'step/end'])
@@ -48,10 +48,22 @@ export class NativeConversations implements ConversationReader {
     const cut = await this.source.read(context, run.sessionId, signal)
     if (run.executionBackend?.kind === 'spawn-in-process' && cut.header.parentSession !== run.callerSessionId) throw withUiMessage(new OperationRefusal('state-conflict', 'The native parent differs from the saved run link'), ownMessage({ key: 'reasonTheNativeParentDiffersFromTheSavedRunLink' }))
     const initial = cut.events.flatMap(event => event.type === 'user/message' ? [event.data]
-      : event.type === 'agent/inbox/spliced' ? event.data.inserted : []).find(message => message.source.kind === 'user')
+      : event.type === 'agent/inbox/spliced' ? event.data.inserted : [])
+      .find(message => !('form' in message.source) || message.source.form !== 'snapshot')
     if (!initial) return undefined
-    const assignment = initial.content[0]
-    // DSH may append its own return guidance in a separate block after the original prompt.
+    const child = run.executionBackend?.kind === 'spawn-in-process'
+    const { source, content } = initial
+    if (source.kind === 'agent-message') {
+      if (!child || !run.callerSessionId || source.senderSessionId !== run.callerSessionId
+        || content[0]?.type !== 'text' || !/^Agent .+ sent a message: $/u.test(content[0].text)) return undefined
+    } else if (source.kind !== 'user') return undefined
+    // Older child sessions have the same delivery guidance without the agent prefix.
+    const offset = source.kind === 'agent-message' ? 1 : 0
+    const guided = child && (offset === 1 || content.length > 1)
+    if (content.length !== offset + (guided ? 2 : 1)) return undefined
+    const guidance = content[offset + 1]
+    if (guided && (guidance?.type !== 'text' || !guidance.text.startsWith('Your final answer is delivered automatically'))) return undefined
+    const assignment = content[offset]
     if (assignment?.type !== 'text' || createHash('sha256').update(assignment.text).digest('hex') !== run.promptSha256) return undefined
     const accepted: RunView = { ...run, status: 'running', dispatch: { phase: 'accepted', messageId: initial.id, reason: null },
       initialTurn: { turn: null, messageId: initial.id } }

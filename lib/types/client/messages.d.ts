@@ -2,7 +2,7 @@
  * FILE: plugin/src/client/messages.ts
  * DESCRIPTION: Render retained presentation facts using the current translator
  */
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client';
 import { type UiMessage } from '../ui-message.ts';
 export type Translator = PropsLocale<'aicraft'>['t'];
 /** Local messages retain the original failure, including unknown outcomes and nested causes. */

@@ -1,5 +1,5 @@
 import type { PanelFace } from './panel.tsx';
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { SessionActivity, TaskView } from 'dsh-aicraft/types';
 import { type ReactNode } from 'react';

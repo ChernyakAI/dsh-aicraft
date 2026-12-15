@@ -4,7 +4,7 @@ DESCRIPTION: Build and package the plugin in its supported development environme
 -->
 # Building AICraft from source
 
-Node.js 24.9.0 or newer and pnpm 11.28.5 are required. The supported DSH version is 0.2.2-rc.5; no adjacent DSH checkout is needed.
+Use Node.js 24.22.3 or later in the 24.x line, or Node.js 26.13.1 or later. Use pnpm 11.28.5. This build targets DSH 0.3.0-rc.2. You do not need a separate DSH checkout.
 
 The public Git package already contains ready `lib/` files for installation. Use this guide when an independent source build is requested.
 

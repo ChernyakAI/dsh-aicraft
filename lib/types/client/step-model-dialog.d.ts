@@ -1,5 +1,5 @@
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types';
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types';
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client';
 import type { RunModel } from 'dsh-aicraft/types';
 import { type ReactNode } from 'react';
 /**

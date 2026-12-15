@@ -1,5 +1,10 @@
 # Release notes
 
+## Version 0.5.4
+
+- Adapted AICraft for DeepSeek Harness 0.3.0-rc.2.
+- Clarified the documentation.
+
 ## Version 0.5.3
 
 - Remembers the selected project after a page reload or DSH restart.

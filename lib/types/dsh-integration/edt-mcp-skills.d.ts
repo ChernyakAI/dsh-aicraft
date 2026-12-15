@@ -4,16 +4,10 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type { SkillCandidate, SkillDefinition, SkillLookupOptions, SkillProviderControl, SkillProviderObservation } from '@deepseek-ai/dsh-skill';
-import type { BundledEdtMcpSkill } from './mcp-profile-data.ts';
-interface DiscoveryContext {
-    get(name: string): undefined;
-    logger: {
-        warn(message: string): void;
-    };
-}
+import type { BundledEdtMcpSkill } from '../mcp-access/mcp-profile-data.ts';
 /** Resolve the same native package-only provider for the preset and the settings catalog.*/
 export declare function loadEdtSkillProvider(): Promise<{
-    FileSystemSkillProvider: new (ctx: Context | DiscoveryContext, control: SkillProviderControl, config: {
+    FileSystemSkillProvider: new (ctx: Context, control: SkillProviderControl, config: {
         providerName: string;
         bundledSkillDir: string;
         includeDefaultRoots: boolean;
@@ -29,5 +23,4 @@ export declare function loadEdtSkillProvider(): Promise<{
 /**
  * Discover the installed package independently of any chat and retain rejected-file diagnostics.
  */
-export declare function readEdtMcpSkills(): Promise<BundledEdtMcpSkill[]>;
-export {};
+export declare function readEdtMcpSkills(ctx: Context): Promise<BundledEdtMcpSkill[]>;

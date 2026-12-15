@@ -14,17 +14,17 @@
  * @param settled - Finish the latest live cycle after success or its last failed attempt.
  * @returns A request function with its current in-flight state.
  */
-export function projectReader<T>(
+export function projectReader<T, Context>(
   load: (signal: AbortSignal) => Promise<T>,
   lifetime: AbortSignal,
   available: () => boolean,
-  publish: (value: T) => void,
-  failed: (error: unknown) => void,
+  publish: (value: T, context: Context) => void,
+  failed: (error: unknown, context: Context) => void,
   settled: () => void = () => {},
-): (() => void) & { pending(): boolean } {
+): ((context: Context) => void) & { pending(): boolean } {
   let current: AbortController | undefined
   let pending = false
-  const read = () => {
+  const read = (context: Context) => {
     current?.abort()
     const request = new AbortController()
     current = request
@@ -35,11 +35,11 @@ export function projectReader<T>(
         for (let attempt = 0; attempt < 2 && !signal.aborted; attempt++) {
           try {
             const value = await load(signal)
-            if (!signal.aborted) publish(value)
+            if (!signal.aborted) publish(value, context)
             return
           } catch (error) {
             if (signal.aborted) return
-            failed(error)
+            failed(error, context)
             if (!available()) return
           }
         }

@@ -4,8 +4,8 @@
  */
 import { notice, noticeText, messageText, type Notice } from './messages.ts'
 import type { PanelFace } from './panel.tsx'
-import { Button,IconArchiveOutlineRegular,IconQueueOutlineRegular,IconStopFillRegular,Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button,IconArchiveOutlineRegular,IconQueueOutlineRegular,IconStopFillRegular,Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { RunView,SessionActivity,TaskView } from 'dsh-aicraft/types'
 import { useId,useLayoutEffect,useRef,useState,type ReactNode } from 'react'

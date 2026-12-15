@@ -3,7 +3,7 @@
  * DESCRIPTION: Resolve contained paths and scan bounded material trees
  */
 import { ownMessage, withUiMessage, messageOf, externalMessage } from '../ui-message.ts'
-import { OperationRefusal } from '../step-execution/application/observe-run.ts'
+import { OperationRefusal } from '../operation-problem.ts'
 import { diagnosticRejection } from '../dsh-integration/diagnostics.ts'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 

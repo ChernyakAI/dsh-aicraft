@@ -1,7 +1,3 @@
-/**
- * FILE: plugin/src/client/initialize-project.tsx
- * DESCRIPTION: Choose the initial project process
- */
 import type { Translator } from './messages.ts';
 import type { InitializeProjectRequest } from '../types.ts';
 /**

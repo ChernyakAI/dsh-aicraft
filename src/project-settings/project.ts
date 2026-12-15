@@ -2,6 +2,8 @@
  * FILE: plugin/src/project-settings/project.ts
  * DESCRIPTION: Read project readiness and prepare missing settings
  */
+import { settingsIdPattern } from './identifier.ts'
+import type { ProjectReader } from '../dsh-integration/project-reader.ts'
 import { validate } from '../validation.ts'
 import { ownMessage, withUiMessage, messageOf, externalMessage } from '../ui-message.ts'
 import { diagnosticAccepted, diagnosticPublication, diagnosticOperation, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
@@ -11,7 +13,7 @@ import type Subprocess from '@deepseek-ai/dsh-subprocess'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { ProjectConfig } from '../dsh-integration/config.ts'
-import type { ProjectReader,ProjectView } from '../dsh-integration/types.ts'
+import type { ProjectView } from '../dsh-integration/types.ts'
 import { assertProjectWritable } from '../task-management/queries.ts'
 import { targetFor } from '../work-materials/materials.ts'
 import { process } from './processes.ts'
@@ -80,7 +82,7 @@ export async function readProjectReadiness(fs: FileSystem, cwd: string, signal: 
       for (const entry of await fs.listDir(directory, signal)) {
         if (entry.type !== 'file' || !entry.name.endsWith('.jsonc')) continue
         const id = entry.name.slice(0, -6)
-        if (!/^[a-z][a-z0-9-]*$/.test(id)) throw diagnosticRejection(withUiMessage(new Error('Process filenames must be lowercase identifiers'), ownMessage({ key: 'reasonProcessFilenamesMustBeLowercaseIdentifiers' })))
+        if (!settingsIdPattern.test(id)) throw diagnosticRejection(withUiMessage(new Error('Process filenames must be lowercase identifiers'), ownMessage({ key: 'reasonProcessFilenamesMustBeLowercaseIdentifiers' })))
         const definition = await process(fs, cwd, id, signal)
         readyProcess ||= definition.steps.length > 0
         result.processes.push({ id, name: definition.name })
@@ -120,7 +122,7 @@ export async function prepareProject(
   readProject: ProjectReader,
 ): Promise<ProjectView> {
   return diagnosticOperation({ path: 'src/project-settings/project.ts', method: 'prepareProject' }, { projectPath: cwd }, async () => {
-    const input = request === null ? null : validate(z.object({ template: z.enum(['ru', 'en', 'manual']), processId: z.string().regex(/^[a-z][a-z0-9-]*$/), definition: processDraftSchema.nullable() }), request)
+    const input = request === null ? null : validate(z.object({ template: z.enum(['ru', 'en', 'manual']), processId: z.string().regex(settingsIdPattern), definition: processDraftSchema.nullable() }), request)
     const language = input?.template === 'en' || input?.template === 'manual' ? 'en' : 'ru'
     const definition = input?.template === 'manual' ? input.definition : input ? processTemplate(language) : defaultProcess
     if (!definition || !definition.name.trim() || definition.steps.some(step => !step.title.trim())) throw diagnosticRejection(withUiMessage(new Error('Enter a process name and names for any steps.'), ownMessage({ key: 'reasonEnterAProcessNameAndNamesForAnySteps' })))

@@ -9,7 +9,8 @@ import { McpSettings } from './mcp-settings.tsx'
 
 /** Keep section geometry together without observing profile data a second time.
  */
-export function SettingsPage({ settings, locale, mcp }: ComponentProps<typeof AppearancePage> & {
+export function SettingsPage({ settings, cost, locale, mcp }: ComponentProps<typeof AppearancePage> & {
+  cost: ComponentProps<typeof CostSettingsPage>['settings']
   mcp: ComponentProps<typeof McpSettings>['port']
 }) {
   return <div className="aicraft-settings-page">
@@ -23,7 +24,7 @@ export function SettingsPage({ settings, locale, mcp }: ComponentProps<typeof Ap
       .aicraft-settings-page .aicraft-settings-hint { margin: 4px 0 0; font-size: 12px; line-height: 18px; font-weight: 400;
         color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
     `}</style>
-    <CostSettingsPage settings={settings} locale={locale} />
+    <CostSettingsPage settings={cost} locale={locale} />
     <hr className="aicraft-settings-divider" />
     <AppearancePage settings={settings} locale={locale} />
     <hr className="aicraft-settings-divider" />

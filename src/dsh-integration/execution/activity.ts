@@ -84,7 +84,7 @@ export class NativeWorkObservation implements WorkObservation {
           for (const row of await runtime.listDescendants(brandString<SessionId>(root), signal)) {
             known.add(row.id)
             if (row.kind === 'diagnostic') unknown(`${row.id}: ${row.reason}`, { key: 'reasonValue0Value1', params: { value0: row.id, value1: row.reason } })
-            // rc.5 catalog activity reports Session residency, not an executing model turn.
+            // DSH catalog activity reports Session residency, not an executing model turn.
             else if (row.mode === 'external' && ![...this.activations.values()].some(item => item.sessionId === row.id)) unknown(`${row.id}: external execution state is not established`, { key: 'reasonValue0ExternalExecutionStateIsNotEstablished', params: { value0: row.id } })
           }
         } catch (error) { unknown(`${root}: ${error instanceof Error ? error.message : String(error)}`, { key: 'reasonValue0Value1', params: { value0: root, value1: error instanceof Error ? error.message : String(error) } }) }

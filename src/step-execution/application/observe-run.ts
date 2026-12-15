@@ -2,33 +2,16 @@
  * FILE: plugin/src/step-execution/application/observe-run.ts
  * DESCRIPTION: Read one original attempt without dispatch, recovery writes or polling
  */
-import { ownMessage, withUiMessage, messageOf } from '../../ui-message.ts'
+import { ownMessage, withUiMessage } from '../../ui-message.ts'
+import { OperationRefusal, operationProblem } from '../../operation-problem.ts'
 import type { ConversationReader, RunStore } from '../ports.ts'
-import type { CallContext, LastConfirmedState, MessageRef, OperationProblem, OperationResult, RunObservation, RunView, VerificationRequest } from '../types.ts'
-
-/**
- * Only an explicitly established refusal can be reported as rejected.
- */
-export class OperationRefusal extends Error {
-  constructor(readonly code: Exclude<OperationProblem['code'], 'outcome-unknown'>, message: string, options?: ErrorOptions) { super(message, options) }
-}
+import type { CallContext, LastConfirmedState, MessageRef, OperationResult, RunObservation, RunView, VerificationRequest } from '../types.ts'
 
 /**
  * A preparation-side write may have happened even though no Run was registered.
  */
 export class OperationUncertainty extends Error {
   constructor(message: string, readonly verification: VerificationRequest, options?: ErrorOptions) { super(message, options) }
-}
-
-/**
- * Keep the typed problem, original cause and call identity in the common operation result.
- */
-export function operationProblem(context: CallContext, error: unknown): OperationProblem {
-  const cause = error instanceof Error ? error.cause : undefined
-  return { code: error instanceof OperationRefusal ? error.code : 'outcome-unknown',
-    message: error instanceof Error ? error.message : String(error), correlationId: context.callId,
-    ...(messageOf(error) ? { uiMessage: messageOf(error) } : {}),
-    ...(cause === undefined ? {} : { cause: cause instanceof Error ? cause.message : String(cause) }) }
 }
 
 export function verification(context: CallContext, taskId: string, selector: { runId?: string; attemptId?: string }): VerificationRequest {

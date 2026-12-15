@@ -1,5 +1,5 @@
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types';
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types';
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { CreateTaskRequest, TaskCreationConfirmation, InitializeProjectRequest, MaterialDocument, MaterialGroup, McpPanelSnapshot, ProcessDefinition, ProcessDocument, ProcessTemplateLanguage, ProjectChange, ProjectPresence, ProjectSettings, ProjectView, RoleDocument, RunModel, RunView, ExecutionStatistics as Statistics } from 'dsh-aicraft/types';
 import { type ReactNode } from 'react';
@@ -44,7 +44,8 @@ export interface PanelFace {
     reopenTask(workspaceId: string, taskId: string): Promise<ProjectView>;
     closeTask(workspaceId: string, taskId: string): Promise<ProjectView>;
     startStep(workspaceId: string, taskId: string, stepId: string, model: RunModel | null, attemptId: string): Promise<RunView>;
-    observeRun(workspaceId: string, taskId: string, runId: string | null, attemptId: string | null): Promise<import('../types.ts').RunObservation>;
+    /** Cancel explicit verification independently of history navigation.*/
+    observeRun(workspaceId: string, taskId: string, runId: string | null, attemptId: string | null, signal?: AbortSignal): Promise<import('../types.ts').RunObservation>;
     loadMaterials(workspaceId: string, taskId: string | null, signal: AbortSignal): Promise<MaterialGroup[]>;
     loadMaterial(workspaceId: string, path: string, signal: AbortSignal): Promise<MaterialDocument>;
     /**
@@ -67,6 +68,16 @@ export type PanelProps = PropsRuntime<'main'> & PropsLocale<'aicraft'> & InjectF
     sessionId?: SessionId;
     visible: boolean;
 };
+/** Limit project preparation feedback to the panel.
+ */
+export declare const initProjectStyles = "\nsection[aria-label=\"AICraft\"] .aicraft-init-project {\n  background: var(--dsw-alias-interactive-bg-hover);\n  border: 1px solid var(--dsw-alias-border-l3);\n  transition: background-color 100ms, filter 100ms;\n}\nsection[aria-label=\"AICraft\"] .aicraft-init-project:hover:not(:disabled) {\n  background: var(--dsw-alias-interactive-bg-active);\n}\nsection[aria-label=\"AICraft\"] .aicraft-init-project:active:not(:disabled) {\n  filter: brightness(0.95);\n}\n";
+/** Use the stage header surface for the view switch.
+ */
+export declare const viewTabStyles = "\n.aicraft-view-tabs[role=\"tablist\"] {\n  background: var(--aicraft-stage-header, var(--dsw-alias-interactive-bg-hover));\n}\n";
+/**
+ * Animate only the manual refresh indicator. Busy state belongs to the button.
+ */
+export declare const refreshStyles = "\n@keyframes aicraft-refresh {\n  to { transform: rotate(360deg); }\n}\n.aicraft-refreshing {\n  animation: aicraft-refresh 1s linear infinite;\n}\n@media (prefers-reduced-motion: reduce) {\n  .aicraft-refreshing { animation: none; }\n}\n";
 /**
  * START_METHOD_AicraftPanel
  * Render persistent selection rows, action content and one shared context footer.

@@ -6,7 +6,7 @@ The AICraft license is provided in [LICENSE](LICENSE). The following notices app
 
 ## DeepSeek Harness
 
-AICraft integrates with DeepSeek Harness and uses its Typert generator to produce Remote API files. DSH service implementations and UI assets remain external. The server bundle includes DSH Session, scope and value helpers; the client bundle includes Typert protocol helpers. The DeepSeek MIT notice is retained here for those portions and generated Remote files; this does not relicense AICraft.
+AICraft uses the Typert generator from DeepSeek Harness to create Remote API files. The server loads DSH modules at runtime. The client bundle includes Typert protocol helpers. The DeepSeek MIT notice applies to these helpers and the generated Remote API files. The AICraft license remains unchanged.
 
 MIT License
 

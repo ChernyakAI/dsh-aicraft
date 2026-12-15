@@ -3,9 +3,6 @@
  * DESCRIPTION: Expose the owner-defined data contracts
  */
 import type { UiMessage } from '../ui-message.ts';
-import type { FileSystem } from '@deepseek-ai/dsh-fs';
-import type Subprocess from '@deepseek-ai/dsh-subprocess';
-import type { ProjectConfig } from './config.ts';
 import type { StepData, TaskData } from '../task-management/types.ts';
 import type { ProcessView } from '../project-settings/types.ts';
 import type { OperationResult, RunView } from '../step-execution/types.ts';
@@ -94,10 +91,6 @@ export interface ProjectChange {
     branch?: string | null;
 }
 /**
- * Composition callback supplied by the server integration.
- */
-export type ProjectReader = (fs: FileSystem, subprocess: Subprocess, cwd: string, config: ProjectConfig, signal: AbortSignal) => Promise<ProjectView>;
-/**
  * Package-relative source path; current lines are read from the matching saved source revision.
  */
 export interface DiagnosticSource {
@@ -162,3 +155,4 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
         }>;
     }
 }
+export type { ProjectReader } from './project-reader.ts';

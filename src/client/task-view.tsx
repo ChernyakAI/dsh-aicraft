@@ -2,9 +2,9 @@
  * FILE: plugin/src/client/task-view.tsx
  * DESCRIPTION: Render task steps and explicit stage actions
  */
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
-import { Button,IconCheckOutlineRegular,IconClockOutlineRegular,IconEllipsisOutlineRegular,IconQueueOutlineRegular,Menu,Modal,Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
+import { Button,IconCheckOutlineRegular,IconClockOutlineRegular,IconEllipsisOutlineRegular,IconQueueOutlineRegular,Menu,Modal,Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { RunModel,StepView,TaskView } from 'dsh-aicraft/types'
 import { useState,type ReactNode } from 'react'
 import { messageText, type Translator } from './messages.ts'
@@ -35,6 +35,17 @@ function StepStatusIcon({ status }: { status: StepView['status'] }): ReactNode {
   const Icon = { done: IconCheckOutlineRegular, pending: IconClockOutlineRegular }[status]
   return <Icon size={16} />
 }
+/** Keep the separators visible when the menu shrinks.
+ */
+export const stepMenuStyles = `
+.aicraft-step-menu [role="separator"] {
+  height: 1px;
+  min-height: 1px;
+  flex-shrink: 0;
+  background: var(--dsw-alias-border-l3);
+}
+`
+
 /**
  * Compact stage commands using the same menu and button primitives as DSH.
  */

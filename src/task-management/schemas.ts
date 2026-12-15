@@ -2,6 +2,8 @@
  * FILE: plugin/src/task-management/schemas.ts
  * DESCRIPTION: Validate the owning module data and inputs
  */
+import { taskIdPattern } from './identifier.ts'
+import { settingsIdPattern } from '../project-settings/identifier.ts'
 import { z } from 'zod'
 /** Agreed task state; process snapshots and executor links live separately. */
 export const stateSchema = z.object({
@@ -22,7 +24,7 @@ export const stateSchema = z.object({
   }
 })
 export const requestSchema = z.object({
-  taskIdentifier: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/, 'Task ID must contain 1–128 letters, digits, hyphens or underscores, starting with a letter or digit.')
+  taskIdentifier: z.string().regex(taskIdPattern, 'Task ID must contain 1–128 letters, digits, hyphens or underscores, starting with a letter or digit.')
     .refine(id => !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(id), { message: 'This Task ID is reserved by Windows. Choose another ID.', params: { uiMessage: { key: 'reservedTaskId' } } }),
-  title: z.string().trim().min(1), processId: z.string().regex(/^[a-z][a-z0-9-]*$/), requestText: z.string().trim().min(1),
+  title: z.string().trim().min(1), processId: z.string().regex(settingsIdPattern), requestText: z.string().trim().min(1),
 })

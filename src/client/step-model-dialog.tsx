@@ -3,9 +3,9 @@
  * DESCRIPTION: Select a catalog model without changing global settings
  */
 import { notice, noticeText, type Notice } from './messages.ts'
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
-import { Button,Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
+import { Button,Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { RunModel } from 'dsh-aicraft/types'
 import { useEffect,useId,useState,type ReactNode } from 'react'
 

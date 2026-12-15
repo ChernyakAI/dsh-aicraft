@@ -2,7 +2,7 @@
  * FILE: plugin/src/client/messages.ts
  * DESCRIPTION: Render retained presentation facts using the current translator
  */
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { messageOf, type UiMessage } from '../ui-message.ts'
 import { en } from './locale.ts'
 

@@ -1,4 +1,4 @@
-import { OperationRefusal } from '../step-execution/application/observe-run.ts';
+import { OperationRefusal } from '../operation-problem.ts';
 import type { FileSystem, FsVersion } from '@deepseek-ai/dsh-fs';
 import { type TaskDataSnapshot, type TaskReadIssue } from './types.ts';
 type ObserveVersion = (path: string, version: FsVersion | undefined) => void;

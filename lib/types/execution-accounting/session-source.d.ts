@@ -1,4 +1,4 @@
-import type { Context } from '@deepseek-ai/cordis';
+import { type Context } from '@deepseek-ai/cordis';
 import { type AccountingState, type CostState } from './accounting.ts';
 export interface StatisticsPacket {
     state: AccountingState;
@@ -7,6 +7,7 @@ export interface StatisticsPacket {
     live: boolean;
 }
 interface Stamp {
+    dataOwner: object;
     owner: object | symbol;
     revision: string | number;
     key: string;
@@ -29,13 +30,15 @@ export declare class SessionSource {
     constructor(ctx: Context);
     private backend;
     private live;
+    /** After each wait, honor cancellation and reject changes to the live session, data owner or storage backend. */
     private check;
     /** Resolve metadata from the provider's own Loader tree and verify the loaded module identity. */
     private compatible;
+    /** Prefer live data, then an eligible stored log, otherwise Session Query. Capture the selected source's revision for reuse. */
     private select;
     /**
      * START_METHOD_SessionSource.packet
-     * Read detached values synchronously from one Session cut; only the money boundary can fail independently.
+     * Read detached values synchronously from one data view; a stopped key can still expose a valid prefix.
      */
     private packet;
     /**

@@ -2,10 +2,11 @@
  * FILE: plugin/src/client/material-editor.tsx
  * DESCRIPTION: Keep independent document drafts and floating editors
  */
+import { confirmationClass } from './action-styles.ts'
 import { notice, noticeText, type Notice } from './messages.ts'
-import { DockController,FloatLayer,type DockIntents,type DockLabels,type TabId } from '@deepseek-ai/dsh-client-ui-dockkit'
-import { Button,MarkdownText,Modal,SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { DockController,FloatLayer,type DockIntents,type DockLabels,type TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+import { Button,MarkdownText,Modal,SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useEffect,useId,useMemo,useRef,useState,useSyncExternalStore,type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { LocaleSource } from '../dsh-integration/client-locale.tsx'
@@ -266,7 +267,7 @@ function MaterialEditor({ entry, api }: { entry: Entry; api: MaterialEditorApi }
     </div>
     {confirmReset && <Modal className="aicraft-text-surface" open title={t('uiResetInputPrompt')} closeLabel={t('close')} onClose={() => setConfirmReset(false)}
       footer={<><Button type="button" variant="ghost" onClick={() => setConfirmReset(false)}>{t('cancel')}</Button>
-        <Button type="button" variant="outline" className="aicraft-destructive-confirm" onClick={() => { void reset() }}>{t('uiResetToDefault')}</Button></>}>
+        <Button type="button" variant="outline" className={confirmationClass} onClick={() => { void reset() }}>{t('uiResetToDefault')}</Button></>}>
       <p>{t('resetPromptHint')}</p>
       <p>{t('resetPromptWarning')}</p>
     </Modal>}

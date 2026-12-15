@@ -2,6 +2,7 @@
  * FILE: plugin/src/step-execution/models.ts
  * DESCRIPTION: Save task step model assignments after native validation
  */
+import { writeConfirmed } from '../dsh-integration/file-write.ts'
 import { validate } from '../validation.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
 import { diagnosticOperation, diagnosticPublication, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
@@ -70,11 +71,8 @@ async function changeAssignment(fs: FileSystem, waitMs: number, isActive: (run: 
     const step = state.process.steps[index]!
     await change(step)
     const content = JSON.stringify(state.process, null, 2) + '\n'
-    await diagnosticPublication(async () => {
-      const result = await fs.writeText(target, content, info ? { kind: 'replaceIfVersion', version: version! }
-        : { kind: 'createIfAbsent' }, signal, { mode: 'workspace-write', workspaceRoot: cwd })
-      return result
-    }, target, 'writeText')
+    await diagnosticPublication(() => writeConfirmed(fs, target, content, info ? { kind: 'replaceIfVersion', version: version! }
+      : { kind: 'createIfAbsent' }, signal, { mode: 'workspace-write', workspaceRoot: cwd }, { readSignal: signal }), target, 'writeText')
   }, { waitMs: waitMs })
 
 }

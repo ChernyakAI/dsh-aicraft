@@ -9,7 +9,7 @@ import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-se
 import type {} from '@deepseek-ai/dsh-session-query'
 import { resolve } from 'node:path'
 import type { CallContext } from '../../step-execution/types.ts'
-import { OperationRefusal } from '../../step-execution/application/observe-run.ts'
+import { OperationRefusal } from '../../operation-problem.ts'
 
 export interface NativeConversationCut { header: SessionHeader; events: readonly SessionEvent[]; upper: number }
 

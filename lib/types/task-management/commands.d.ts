@@ -1,7 +1,12 @@
+/**
+ * FILE: plugin/src/task-management/commands.ts
+ * DESCRIPTION: Apply explicit task creation and lifecycle commands
+ */
+import type { ProjectReader } from '../dsh-integration/project-reader.ts';
 import type { FileSystem } from '@deepseek-ai/dsh-fs';
 import type Subprocess from '@deepseek-ai/dsh-subprocess';
 import type { ProjectConfig } from '../dsh-integration/config.ts';
-import type { ProjectReader, ProjectView } from '../dsh-integration/types.ts';
+import type { ProjectView } from '../dsh-integration/types.ts';
 import type { MutationProgress, RunView } from '../step-execution/types.ts';
 import type { CreateTaskRequest, TaskChangeConfirmation, TaskCreationConfirmation } from './types.ts';
 /**

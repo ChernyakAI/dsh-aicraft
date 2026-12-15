@@ -2,9 +2,11 @@
  * FILE: plugin/src/client/roles-settings.tsx
  * DESCRIPTION: Edit shared role instructions with version guards
  */
+import { confirmationClass } from './action-styles.ts'
+import { settingsIdHtmlPattern } from '../project-settings/identifier.ts'
 import { notice, noticeText, type Notice } from './messages.ts'
 import type { Translator } from './messages.ts'
-import { Button,IconEditOutlineRegular,IconTrashOutlineRegular,MarkdownText,Modal,SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button,IconEditOutlineRegular,IconTrashOutlineRegular,MarkdownText,Modal,SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useEffect,useId,useState } from 'react'
 import type { RoleDocument } from '../types.ts'
 
@@ -125,7 +127,7 @@ export function RolesSettings({ t, workspaceId, roles, save, remove, reload, upd
     {editing && <Modal open className="aicraft-role-dialog aicraft-text-surface" contentClassName="aicraft-role-content"
       title={editing.version === null ? t('uiNewRole') : t('uiEditRole')} closeLabel={t('close')} onClose={requestClose}>
       <form className="aicraft-role-form" onSubmit={(event) => { event.preventDefault(); void persist() }}>
-        <label style={{ display: 'block', marginBottom: 12 }}>{t('uiRoleID')}<input aria-label={t('uiRoleID')} required pattern="[a-z][a-z0-9-]*" readOnly={editing.version !== null} disabled={busy} value={editing.id} onChange={event => setEditing({ ...editing, id: event.target.value })} placeholder="analyst" style={field} /></label>
+        <label style={{ display: 'block', marginBottom: 12 }}>{t('uiRoleID')}<input aria-label={t('uiRoleID')} required pattern={settingsIdHtmlPattern} readOnly={editing.version !== null} disabled={busy} value={editing.id} onChange={event => setEditing({ ...editing, id: event.target.value })} placeholder="analyst" style={field} /></label>
         <div style={{ width: 220, marginBottom: 12 }}><SegmentedControl id={modeId} value={mode} label={t('editorMode')} disabled={busy} options={[{ value: 'edit', label: t('editor') }, { value: 'preview', label: t('preview') }]} onChange={setMode} /></div>
         <div id={`${modeId}-${mode}-panel`} role="tabpanel" aria-labelledby={`${modeId}-${mode}`} style={{ flex: '1 0 120px', minHeight: 120, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
           {mode === 'edit' ? <textarea aria-label={t('markdownSource')} disabled={busy} value={editing.text} onChange={event => setEditing({ ...editing, text: event.target.value })} spellCheck={false}
@@ -144,7 +146,7 @@ export function RolesSettings({ t, workspaceId, roles, save, remove, reload, upd
       </form>
     </Modal>}
     {deleting && <Modal className="aicraft-text-surface" open title={t('uiDeleteRole')} closeLabel={t('close')} onClose={discard} description={t('deleteRolePrompt', { id: deleting.id })}
-      footer={<><Button variant="ghost" disabled={busy} onClick={discard}>{t('cancel')}</Button><Button variant="outline" className="aicraft-destructive-confirm" disabled={busy} onClick={() => {
+      footer={<><Button variant="ghost" disabled={busy} onClick={discard}>{t('cancel')}</Button><Button variant="outline" className={confirmationClass} disabled={busy} onClick={() => {
         if (busy) return
         setBusy(true); setError(null)
         void remove(workspaceId, deleting.id, deleting.version).then(() => { updated(roles.filter(role =>

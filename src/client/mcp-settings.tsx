@@ -2,12 +2,12 @@
  * FILE: plugin/src/client/mcp-settings.tsx
  * DESCRIPTION: Manage profile MCP connections from the global AICraft settings page
  */
-import { Button, IconCloseOutlineRegular, IconPlusOutlineRegular, Menu, Modal, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconCloseOutlineRegular, IconPlusOutlineRegular, Menu, Modal, Switch, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import type { LocaleSource } from '../dsh-integration/client-locale.tsx'
-import type { McpActionResult, McpConnectionType, McpProfileAction, McpProfileActionInput, McpProfileRow, McpProfileView } from '../dsh-integration/mcp-profile-data.ts'
+import type { McpActionResult, McpConnectionType, McpProfileAction, McpProfileActionInput, McpProfileRow, McpProfileView } from '../mcp-access/mcp-profile-data.ts'
 import type { Translator } from './messages.ts'
-import type { BundledEdtMcpSkill } from '../dsh-integration/mcp-profile-data.ts'
+import type { BundledEdtMcpSkill } from '../mcp-access/mcp-profile-data.ts'
 
 interface ProfilePort {
   read(actionId?: string): Promise<McpProfileView>
@@ -326,7 +326,7 @@ export function McpSettings({ port, locale }: { port: ProfilePort; locale: Local
       .aicraft-mcp input[aria-invalid=true] { border-color: var(--dsw-alias-state-error-primary); }
       .aicraft-mcp .aicraft-mcp-add { box-sizing: border-box; display: inline-flex; align-items: center;
         justify-content: center; gap: 6px; min-width: min(180px, 100%); height: 44px; padding: 0 14px;
-        border: 1px dashed var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-lg); background: transparent;
+        border: 1px dashed var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-xl); background: transparent;
         color: var(--dsw-alias-label-primary); font: inherit; font-size: 14px; line-height: 22px; }
       .aicraft-mcp .aicraft-mcp-add:disabled { opacity: .4; }
       .aicraft-mcp .aicraft-mcp-add:hover:not(:disabled),

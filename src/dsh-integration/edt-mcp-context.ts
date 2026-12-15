@@ -7,7 +7,7 @@ import type { SkillLookupOptions, SkillViewOptions } from '@deepseek-ai/dsh-skil
 import type {} from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { bundledSkillSources } from './edt-mcp-preset.ts'
-import type { PackagedSkillAvailability } from './mcp-profile-data.ts'
+import type { PackagedSkillAvailability } from '../mcp-access/mcp-profile-data.ts'
 import { loadEdtSkillProvider } from './edt-mcp-skills.ts'
 import type {} from './service.ts'
 
@@ -31,7 +31,7 @@ export async function apply(ctx: Context, config: { compositionError?: string })
   const activeTurns = new WeakMap<object, PackagedSkillAvailability>()
   /** Prefer the confirmed snapshot captured for the active turn.*/
   const available = (scope?: object) => (scope && activeTurns.get(scope)) ?? ctx.aicraft.packagedSkillAvailability()
-  // rc.5 forwards the original registry options to both provider operations.
+  // DSH forwards the original registry options to both provider operations.
   /** Use the native scope forwarded to both lookup operations.*/
   const lookupScope = (options: SkillLookupOptions) => (options as SkillViewOptions).scope
   const invalidators = new Map<keyof PackagedSkillAvailability, () => void>()

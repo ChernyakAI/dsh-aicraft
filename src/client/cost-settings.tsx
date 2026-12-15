@@ -3,14 +3,14 @@
  * DESCRIPTION: Present the profile-wide cost preference and its confirmed state
  */
 import { useSyncExternalStore } from 'react'
-import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { AppearanceSettings } from '../dsh-integration/appearance-settings.tsx'
+import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { ProfileSettings } from '../dsh-integration/appearance-settings.tsx'
 import type { LocaleSource } from '../dsh-integration/client-locale.tsx'
 import { notice, noticeText } from './messages.ts'
 
 /** Show the effective cost preference and report save and read outcomes independently.
  */
-export function CostSettingsPage({ settings, locale }: { settings: AppearanceSettings; locale: LocaleSource }) {
+export function CostSettingsPage({ settings, locale }: { settings: Pick<ProfileSettings, 'subscribe' | 'getCostSnapshot' | 'setCalculateCost'>; locale: LocaleSource }) {
   const state = useSyncExternalStore(settings.subscribe, settings.getCostSnapshot)
   const { t } = useSyncExternalStore(locale.subscribe, locale.getSnapshot)
   const reconciled = state.status === 'ready' && state.reconciled && state.enabled !== undefined

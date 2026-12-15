@@ -2,7 +2,7 @@
  * FILE: plugin/src/client/tariff-indicator.tsx
  * DESCRIPTION: Display the server tariff while the AICraft panel is visible
  */
-import { IconWarningTriangleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconWarningTriangleOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useEffect, useState } from 'react'
 import type { TariffStatus } from '../types.ts'
 import { notice, noticeText, type Notice, type Translator } from './messages.ts'

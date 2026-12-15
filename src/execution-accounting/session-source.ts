@@ -3,9 +3,11 @@
  * DESCRIPTION: Read version-guarded project-local session folds without retaining cold logs
  */
 import { ownMessage, withUiMessage } from '../ui-message.ts'
-import type { Context } from '@deepseek-ai/cordis'
+import { symbols, type Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { interruptedTurnClosers, SessionLogOffset, type Session } from '@deepseek-ai/dsh-session'
+import { checkSessionLog, interruptedTurnClosers, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { ReadonlyArraySessionData, type ReadonlySessionData } from '@deepseek-ai/dsh-session-data'
+import { validateSessionLog } from '@deepseek-ai/dsh-session-store'
 import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session/types'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import type { BigIntStats } from 'node:fs'
@@ -15,7 +17,7 @@ import { diagnosticContext, diagnosticEvent, diagnosticFailure, diagnosticOperat
 import { accountingSchema, costSchema, record, type AccountingState, type CostState } from './accounting.ts'
 
 export interface StatisticsPacket { state: AccountingState; cost?: CostState; catalog: unknown; live: boolean }
-interface Stamp { owner: object | symbol; revision: string | number; key: string }
+interface Stamp { dataOwner: object; owner: object | symbol; revision: string | number; key: string }
 export interface CachedPacket { stamp: Stamp; packet: StatisticsPacket }
 interface Backend {
   identity: object | symbol
@@ -25,6 +27,8 @@ interface Backend {
   readStoredLog(path: string, id: SessionId, signal?: AbortSignal): Promise<unknown>
 }
 interface Selection {
+  service: Context['sessionData']
+  dataOwner: object
   mode: 'direct' | 'ordinary' | 'live'
   backend?: Backend
   live?: object
@@ -33,7 +37,7 @@ interface Selection {
   address?: string
 }
 class SourceChanged extends Error {}
-const version = '0.2.2-rc.5'
+const version = '0.3.0-rc.2'
 const providerName = '@deepseek-ai/dsh-session-persistence-jsonl'
 const absent = (error: unknown) => record(error).code === 'ENOENT'
 const physicalRevision = (info: BigIntStats) =>
@@ -61,7 +65,9 @@ export function sessionProjectKey(cwd: string): string {
   const slug = encodeSessionSegment(cwd.replace(/[\\/:]+/g, '-')).replace(/^-+/, '') || 'root'
   return `--${slug.slice(0, 251)}--`
 }
-const sameStamp = (a?: Stamp, b?: Stamp) => !!a && !!b && a.owner === b.owner && a.revision === b.revision && a.key === b.key
+const sameStamp = (a?: Stamp, b?: Stamp) => !!a && !!b && a.dataOwner === b.dataOwner
+  && a.owner === b.owner && a.revision === b.revision && a.key === b.key
+const dataOwnerOf = (service: Context['sessionData']): object => Reflect.get(service, symbols.original) ?? service
 const asBackend = (value: unknown) => value as Backend | undefined
 
 /** One-shot source; the controller owns the only LRU and admission queue. */
@@ -70,17 +76,20 @@ export class SessionSource {
 
   private backend() { return asBackend(this.ctx.get('sessionPersistence')) }
   private live(id: SessionId) { return this.ctx.get('sessions')?.get(id) }
+  /** After each wait, honor cancellation and reject changes to the live session, data owner or storage backend. */
   private check(id: SessionId, selected: Selection, signal: AbortSignal) {
     signal.throwIfAborted()
     const live = this.live(id), backend = this.backend()
-    if (live !== selected.live || backend?.identity !== selected.backend?.identity
+    const service = this.ctx.get('sessionData')
+    if (!service || dataOwnerOf(service) !== selected.dataOwner || live !== selected.live
+      || backend?.identity !== selected.backend?.identity
       || JSON.stringify([backend?.root, backend?.compression]) !== selected.address) throw new SourceChanged()
   }
 
   /** Resolve metadata from the provider's own Loader tree and verify the loaded module identity. */
   private async compatible(storage: Backend): Promise<boolean> {
     try {
-      if (storage.name !== 'session-persistence-jsonl' || typeof storage.readStoredLog !== 'function'
+      if (storage.name !== 'sessionPersistence' || typeof storage.readStoredLog !== 'function'
         || typeof storage.root !== 'string' || !isAbsolute(storage.root)
         || !['none', 'zstd'].includes(storage.compression)) return false
       // Cordis service proxies overlay .ctx with the caller. Its own descriptor retains the provider context.
@@ -109,10 +118,13 @@ export class SessionSource {
     } catch { return false }
   }
 
+  /** Prefer live data, then an eligible stored log, otherwise Session Query. Capture the selected source's revision for reuse. */
   private async select(cwd: string, id: SessionId, signal: AbortSignal, direct: boolean): Promise<Selection> {
     signal.throwIfAborted()
     const backend = this.backend(), live = this.live(id)
-    const selected: Selection = { mode: live ? 'live' : 'ordinary', backend, live,
+    const service = this.ctx.get('sessionData')
+    if (!service) throw new SourceChanged()
+    const selected: Selection = { service, dataOwner: dataOwnerOf(service), mode: live ? 'live' : 'ordinary', backend, live,
       address: JSON.stringify([backend?.root, backend?.compression]) }
     const checked = async <T>(work: Promise<T>): Promise<T> => {
       try { return await work }
@@ -120,7 +132,7 @@ export class SessionSource {
       finally { this.check(id, selected, signal) }
     }
     if (live) {
-      selected.stamp = { owner: live, revision: live.seq, key: JSON.stringify(['live', cwd, id]) }
+      selected.stamp = { dataOwner: selected.dataOwner, owner: live, revision: live.seq, key: JSON.stringify(['live', cwd, id]) }
       return selected
     }
     if (backend && direct && await checked(this.compatible(backend))) {
@@ -144,7 +156,7 @@ export class SessionSource {
               const realRoot = await checked(realpath(root)), realFile = await checked(realpath(path))
               if (realRoot === root && realFile === path) {
                 const info = await checked(stat(path, { bigint: true }))
-                if (info.isFile()) return { ...selected, mode: 'direct', path, stamp: { owner: backend.identity,
+                if (info.isFile()) return { ...selected, mode: 'direct', path, stamp: { dataOwner: selected.dataOwner, owner: backend.identity,
                   revision: physicalRevision(info), key: JSON.stringify(['direct', cwd, id, root, backend.compression, path]) } }
               }
             }
@@ -154,7 +166,7 @@ export class SessionSource {
     }
     if (backend) {
       const info = await checked((this.ctx.get('sessionPersistence')!).stat(id, { signal }))
-      if (info?.revision !== undefined) selected.stamp = { owner: backend.identity, revision: info.revision,
+      if (info?.revision !== undefined) selected.stamp = { dataOwner: selected.dataOwner, owner: backend.identity, revision: info.revision,
         key: JSON.stringify(['ordinary', cwd, id]) }
     }
     return selected
@@ -162,27 +174,38 @@ export class SessionSource {
 
   /**
    * START_METHOD_SessionSource.packet
-   * Read detached values synchronously from one Session cut; only the money boundary can fail independently.
+   * Read detached values synchronously from one data view; a stopped key can still expose a valid prefix.
    */
-  private packet(session: Session, live: boolean, includeCost: () => boolean): StatisticsPacket | null {
-    const base = this.ctx.sessionProjections.snapshot(session, ['aicraftAccounting', 'subagentCatalog'])
+  private packet(data: ReadonlySessionData, live: boolean, includeCost: () => boolean): StatisticsPacket | null {
+    const base = this.ctx.sessionProjections.getProjections(data, ['aicraftAccounting', 'subagentCatalog'])
+    if (base.asOfSeq !== data.seq - 1) throw new SourceChanged()
+    const complete = (snapshot: typeof base, key: string) => {
+      const row = snapshot.meta[key]
+      return row?.registered === true && row.error === false && row.seq === snapshot.asOfSeq
+    }
+    if (!complete(base, 'aicraftAccounting')) return null
     const value = record(base.values), parsed = accountingSchema.safeParse(value.aicraftAccounting)
     if (!parsed.success) return null
     let cost: CostState | undefined
     if (includeCost()) {
       try {
-        const money = this.ctx.sessionProjections.snapshot(session, ['aicraftCost'])
+        const money = this.ctx.sessionProjections.getProjections(data, ['aicraftCost'])
         if (money.asOfSeq !== base.asOfSeq) throw new SourceChanged()
+        if (!complete(money, 'aicraftCost')) {
+          if (money.meta.aicraftCost?.error && 'error' in money) throw money.error
+          throw new Error('Incomplete cost projection')
+        }
         cost = costSchema.parse(money.values.aicraftCost)
       } catch (error) {
         if (error instanceof SourceChanged) throw error
         // Preserve the failed money boundary under its reading operation without losing the base snapshot.
-        diagnosticContext({ sessionId: session.id }, () => diagnosticEvent('accounting.cost.failed',
+        diagnosticContext({ sessionId: data.header.id }, () => diagnosticEvent('accounting.cost.failed',
           { error: diagnosticFailure(error) }, { path: 'src/execution-accounting/session-source.ts', method: 'SessionSource.packet' }))
       }
     }
-    if (base.asOfSeq !== session.seq - 1) throw new SourceChanged()
-    return structuredClone({ state: parsed.data, ...(cost && { cost }), catalog: value.subagentCatalog, live })
+    if (base.asOfSeq !== data.seq - 1) throw new SourceChanged()
+    const catalog = complete(base, 'subagentCatalog') ? value.subagentCatalog : undefined
+    return structuredClone({ state: parsed.data, ...(cost && { cost }), catalog, live })
   }
   // END_METHOD_SessionSource.packet
 
@@ -207,9 +230,11 @@ export class SessionSource {
         if (actual !== expected) throw withUiMessage(new Error('Stored session belongs to another project'), ownMessage({ key: 'reasonStoredSessionBelongsToAnotherProject' }))
       }
       const balanced = [...events as SessionEvent[], ...interruptedTurnClosers(events as SessionEvent[])]
-      const prepared = this.ctx.get('sessions')!.prepare(id, { meta: structuredClone(meta) as unknown as SessionHeader,
-        seed: balanced, inheritedEventCount: SessionLogOffset(boundary as number), eventState: 'shared-frozen' })
-      const packet = this.packet(prepared, false, includeCost)
+      const log = checkSessionLog(id, structuredClone(meta) as unknown as SessionHeader, balanced,
+        SessionLogOffset(boundary as number), raw.eventState)
+      validateSessionLog(log.header, log.events, log.inheritedEventCount, raw.eventState,
+        this.ctx.get('sessions')!.messageProjections)
+      const packet = this.packet(new ReadonlyArraySessionData(log, selected.service), false, includeCost)
       this.check(id, selected, signal)
       return packet
     })
@@ -234,23 +259,26 @@ export class SessionSource {
         else {
           using observation = await this.ctx.sessionQuery.observeSession(id, { signal, projectionMode: 'none' })
           this.check(id, selected, signal)
-          packet = await this.ctx.sessionQuery.inspectSession(id, (session) => {
-            signal.throwIfAborted()
-            if (session.header !== observation.header
-              || (observation.source === 'live' && session.seq - 1 !== observation.cursor)) throw new SourceChanged()
-            return this.packet(session, observation.source === 'live', includeCost)
-          }, signal)
           const current = this.live(id)
-          stamp = observation.source === 'live' && current && current.seq === observation.cursor + 1
-            ? { owner: current, revision: current.seq, key: JSON.stringify(['live', cwd, id]) }
-            : observation.source === 'prepared' && selected.backend && observation.revision
-              ? { owner: selected.backend.identity, revision: observation.revision, key: JSON.stringify(['ordinary', cwd, id]) } : undefined
+          const { data, cursor } = observation
+          if (data.seq - 1 !== cursor || data.header.id !== id) throw new SourceChanged()
+          if (observation.source === 'live') {
+            if (!current || current !== selected.live || current.header !== observation.header
+              || current.readonlyView() !== data || current.seq - 1 !== cursor) throw new SourceChanged()
+            stamp = { dataOwner: selected.dataOwner, owner: current, revision: current.seq, key: JSON.stringify(['live', cwd, id]) }
+          } else {
+            if (current) throw new SourceChanged()
+            stamp = selected.backend && observation.revision
+              ? { dataOwner: selected.dataOwner, owner: selected.backend.identity, revision: observation.revision, key: JSON.stringify(['ordinary', cwd, id]) } : undefined
+          }
+          packet = this.packet(data, !!current, includeCost)
+          if (data.seq - 1 !== cursor) throw new SourceChanged()
         }
         const after = await this.select(cwd, id, signal, allowDirect)
         this.check(id, selected, signal)
         if (stamp && !sameStamp(stamp, after.stamp)) throw new SourceChanged()
         signal.throwIfAborted()
-        return { packet, stamp }
+        return { packet, stamp: Array.isArray(packet?.catalog) ? stamp : undefined }
       } catch (error) {
         signal.throwIfAborted()
         let changed = error instanceof SourceChanged || absent(error)

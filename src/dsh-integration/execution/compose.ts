@@ -2,6 +2,7 @@
  * FILE: plugin/src/dsh-integration/execution/compose.ts
  * DESCRIPTION: Assemble execution ports and project-backed preparation for the compatible controller
  */
+import { writeConfirmed } from '../file-write.ts'
 import { ownMessage, withUiMessage } from '../../ui-message.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -10,18 +11,18 @@ import type { ProjectConfig } from '../config.ts'
 import { createRunStore, readRuns } from '../../step-execution/history.ts'
 import { inputPrompt } from '../../step-execution/prompts.ts'
 import { startRun } from '../../step-execution/application/start-run.ts'
-import { observeRun, OperationRefusal, OperationUncertainty } from '../../step-execution/application/observe-run.ts'
+import { OperationRefusal } from '../../operation-problem.ts'
+import { observeRun, OperationUncertainty } from '../../step-execution/application/observe-run.ts'
 import type { CallContext, CallerRef, MessageRef, OperationResult, RunModel, RunObservation, RunView } from '../../step-execution/types.ts'
 import { readLaunchStage, readTaskSnapshot, readTaskState, readTaskStates } from '../../task-management/queries.ts'
 import { currentStepOf } from '../../task-management/state.ts'
 import { readMaterial, targetFor } from '../../work-materials/materials.ts'
 import { diagnosticEvent, diagnosticOperation, diagnosticPublication } from '../diagnostics.ts'
-import { NativeExecutionRuntime } from './runtime.ts'
+import { NativeExecutionRuntime, type LaunchProfile } from './runtime.ts'
 import { NativeWorkObservation } from './activity.ts'
 import { NativeConversations } from './conversations.ts'
 import { NativeSessionReader } from './session-reader.ts'
 import { sameModel } from '../../step-execution/domain/run-state.ts'
-import type { LaunchProfileFence } from '../mcp-profile.ts'
 
 /**
  * Connect shared launch and observation operations to their project and native owners.
@@ -34,14 +35,14 @@ export class ExecutionApplication {
   constructor(private readonly ctx: Context, private readonly config: ProjectConfig,
     track: ((agent: Agent) => Promise<void>) | undefined, private readonly resolveModel: (model: RunModel,
       signal: AbortSignal) => Promise<RunModel>,
-    caller: (ref: CallerRef) => Agent | undefined,
-    isEdtPresetAllowed?: () => Promise<boolean | null>, fenceEdtLaunch?: LaunchProfileFence, profileOwner?: () => unknown) {
+    caller: (ref: CallerRef) => Agent | undefined = () => undefined,
+    profileOwner?: () => LaunchProfile | undefined) {
     this.store = createRunStore(ctx.fs, config.lockWaitMs)
     this.work = new NativeWorkObservation(ctx, caller)
     this.reader = new NativeConversations(new NativeSessionReader(ctx), this.work)
     this.runtime = new NativeExecutionRuntime(ctx, track, caller, this.work, (context, run) => this.settle(context, run),
       (context, run, signal) => readLaunchStage(this.ctx.fs, context.projectRoot, run.taskId!, run.stepId, signal),
-      resolveModel, isEdtPresetAllowed, fenceEdtLaunch, profileOwner)
+      resolveModel, profileOwner)
   }
 
   /**
@@ -132,22 +133,11 @@ export class ExecutionApplication {
         const processTarget = await targetFor(this.ctx.fs, context.projectRoot, `.aicraft/tasks/${taskId}/process.json`, signal)
         if (!await this.ctx.fs.stat(processTarget, signal)) {
           const processText = JSON.stringify(state.process, null, 2) + '\n'
-          const processBytes = new TextEncoder().encode(processText)
-          try { await diagnosticPublication(async () => {
-            try { await this.ctx.fs.writeText(processTarget, processText, { kind: 'createIfAbsent' }, signal, { mode: 'workspace-write', workspaceRoot: context.projectRoot }) }
-            catch (error) {
-              if (error !== null && typeof error === 'object' && 'code' in error && ['FS_NOT_OBSERVED', 'FS_STALE_VERSION'].includes(String(error.code))) throw error
-              if (error !== null && typeof error === 'object' && 'code' in error && ['FS_PERMISSION_DENIED', 'FS_SANDBOX_DENIED'].includes(String(error.code))) {
-                throw new OperationRefusal('access-denied', error instanceof Error ? error.message : String(error), { cause: error })
-              }
-              try {
-                const bytes = await this.ctx.fs.readBytes(processTarget, signal, processBytes.length + 1)
-                if (bytes.length === processBytes.length && bytes.every((byte, index) => byte === processBytes[index])) return
-              }
-              catch { /* The original preparation remains uncertain. */ }
-              throw error
-            }
-          }, processTarget, 'writeText') }
+          try { await diagnosticPublication(() => writeConfirmed(this.ctx.fs, processTarget, processText, { kind: 'createIfAbsent' }, signal,
+            { mode: 'workspace-write', workspaceRoot: context.projectRoot }, { readSignal: signal,
+              refusal: (error, category) => category === 'access-denied'
+                ? new OperationRefusal(category, error instanceof Error ? error.message : String(error), { cause: error }) : error,
+            }), processTarget, 'writeText') }
           catch (error) {
             if (error instanceof OperationRefusal) throw error
             if (error !== null && typeof error === 'object' && 'code' in error && ['FS_NOT_OBSERVED', 'FS_STALE_VERSION'].includes(String(error.code))) throw new OperationRefusal('version-conflict', error instanceof Error ? error.message : String(error), { cause: error })

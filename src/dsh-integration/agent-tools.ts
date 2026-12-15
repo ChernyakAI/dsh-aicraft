@@ -5,7 +5,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { approveEscalation,type SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { } from '@deepseek-ai/dsh-sandbox-policy'
-import { defineTool,type ToolDefinition,type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { defineTool, projectToolSchema, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { } from '@deepseek-ai/dsh-user-approval'
 import { resolve } from 'node:path'
 import type { } from './service.ts'
@@ -66,15 +66,14 @@ export function registerAgentTools(ctx: Context): void {
   }
   /**
    * Apply trusted caller context and write authorization before invoking a shared mutation.
-   * Agent calls authorize the project-scoped write capability before entering shared UI operations.
+   * Return the compact response prepared by the authorized handler.
    */
-  const mutate = async (exec: ToolRunContext, name: string, call: (workspaceId: string, standing: SandboxExecutionPolicy,
-    context: CallContext) => Promise<unknown>): Promise<string> => {
+  const mutate = async (exec: ToolRunContext, name: string, call: (context: CallContext) => Promise<string>): Promise<string> => {
     exec.signal.throwIfAborted()
     const workspaceId = workspace(exec), standing = standingPolicy(exec)
     const context = callContext(exec, workspaceId, standing)
     await authorizeWrite(exec, name, standing)
-    return JSON.stringify(await call(workspaceId, standing, context))
+    return call(context)
   }
   /**
    * Read caller-specific help from the actual registry definitions.
@@ -88,12 +87,38 @@ export function registerAgentTools(ctx: Context): void {
     async execute(_args, exec) {
       exec.signal.throwIfAborted()
       const context = callContext(exec, workspace(exec))
-      return compactAgentResult(await ctx.aicraft.helpForAgent(context, agent =>
-        ctx.tools.schemas(agent).flatMap((schema) => {
-          const definition = ctx.tools.get(schema.name, agent)
-          const description = definition && own.get(definition)
-          return schema.name !== 'aicraft_help' && description !== undefined ? [{ ...schema, description }] : []
-        }), exec.signal), value => value)
+      return compactAgentResult(await ctx.aicraft.helpForAgent(context, (agent) => {
+        // DSH wraps direct commands. Only the base program registry owns step bindings.
+        type Caller = typeof agent
+        type ProgramTools = { selectBaseRoot(scope: Caller): {
+          bindings(scope: Caller, step?: typeof exec.toolStep): readonly ToolDefinition[]
+        } }
+        let available: readonly ToolDefinition[]
+        if (exec.parent === undefined) available = ctx.tools.getAll(agent)
+        else {
+          const registry = (ctx.tools as unknown as ProgramTools).selectBaseRoot(agent)
+          const active = new Set(registry.bindings(agent))
+          available = registry.bindings(agent, exec.toolStep).filter(tool => active.has(tool))
+        }
+        const descriptionOf = (tool: ToolDefinition) => {
+          const seen = new Set<ToolDefinition>()
+          let source: ToolDefinition | undefined = tool
+          while (source && source.name === tool.name && !seen.has(source)) {
+            if (own.has(source)) return own.get(source)
+            seen.add(source)
+            source = source.origin
+          }
+          return undefined
+        }
+        if (!available.some(tool => tool.name === 'aicraft_help' && descriptionOf(tool) !== undefined)) {
+          throw new Error('The active registry does not expose this AICraft help registration')
+        }
+        return available.flatMap((tool) => {
+          const description = descriptionOf(tool)
+          return tool.name !== 'aicraft_help' && description !== undefined
+            ? [{ ...projectToolSchema(tool, true), description }] : []
+        })
+      }, exec.signal), value => value)
     },
   }))
   /**
@@ -140,9 +165,9 @@ export function registerAgentTools(ctx: Context): void {
      * Authorize one guarded transition and select its publication-time current stage.
      */
     async execute(args, exec) {
-      return mutate(exec, 'aicraft_move_step', async (_id, _standing, context) =>
-        JSON.parse(compactAgentResult(await ctx.aicraft.moveStepForAgent(context, args.action, args.expectedStep,
-          args.targetStep, exec.signal), value => value.stepStates.find(step => step.status === 'current')?.id ?? null)))
+      return mutate(exec, 'aicraft_move_step', async context =>
+        compactAgentResult(await ctx.aicraft.moveStepForAgent(context, args.action, args.expectedStep,
+          args.targetStep, exec.signal), value => value.stepStates.find(step => step.status === 'current')?.id ?? null))
     },
   }))
   /**
@@ -155,8 +180,8 @@ export function registerAgentTools(ctx: Context): void {
      * Authorize closure of the selected open task and return its bare confirmation.
      */
     async execute(args, exec) {
-      return mutate(exec, 'aicraft_close_task', async (_id, _standing, context) =>
-        JSON.parse(compactAgentResult(await ctx.aicraft.closeTaskForAgent(context, exec.signal), () => undefined)))
+      return mutate(exec, 'aicraft_close_task', async context =>
+        compactAgentResult(await ctx.aicraft.closeTaskForAgent(context, exec.signal), () => undefined))
     },
   }))
   /**
@@ -169,8 +194,8 @@ export function registerAgentTools(ctx: Context): void {
      * Authorize reopening the explicit saved task without changing its stage data.
      */
     async execute(args, exec) {
-      return mutate(exec, 'aicraft_reopen_task', async (_id, _standing, context) =>
-        JSON.parse(compactAgentResult(await ctx.aicraft.changeTask(context, args.taskId, 'reopen', null, exec.signal), () => undefined)))
+      return mutate(exec, 'aicraft_reopen_task', async context =>
+        compactAgentResult(await ctx.aicraft.changeTask(context, args.taskId, 'reopen', null, exec.signal), () => undefined))
     },
   }))
   /**
@@ -199,9 +224,9 @@ export function registerAgentTools(ctx: Context): void {
      * Authorize the original guarded launch while preserving standing child permissions.
      */
     async execute(args, exec) {
-      return mutate(exec, 'aicraft_start_step', async (_id, _standing, context) =>
-        JSON.parse(compactAgentResult(await ctx.aicraft.startStepForAgent(context, args.expectedStep, args.attemptId,
-          exec.signal), value => ({ runId: value.link.id, sessionId: value.link.sessionId }))))
+      return mutate(exec, 'aicraft_start_step', async context =>
+        compactAgentResult(await ctx.aicraft.startStepForAgent(context, args.expectedStep, args.attemptId,
+          exec.signal), value => ({ runId: value.link.id, sessionId: value.link.sessionId })))
     },
   }))
 }

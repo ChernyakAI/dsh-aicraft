@@ -2,10 +2,11 @@
  * FILE: plugin/src/client/materials-browser.tsx
  * DESCRIPTION: Browse material groups without loading document bodies
  */
+import { confirmationClass } from './action-styles.ts'
 import { notice, noticeText, messageText, type Notice } from './messages.ts'
 import type { PanelFace } from './panel.tsx'
-import { Button,classifyFileType,FileTypeIcon,Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button,classifyFileType,FileTypeIcon,Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { MaterialGroup,StepView,TaskView } from 'dsh-aicraft/types'
 import { useEffect,useState,type ReactNode } from 'react'
 
@@ -80,7 +81,7 @@ export function MaterialsBrowser({ active, workspaceId, workspaceTitle, task, ca
       </p>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
         <Button type="button" variant="outline" disabled={busy} onClick={() => setDeleteTarget(null)}>{t('cancel')}</Button>
-        <Button type="button" variant="outline" className="aicraft-destructive-confirm" disabled={!canClear(deletingStep)} onClick={() => {
+        <Button type="button" variant="outline" className={confirmationClass} disabled={!canClear(deletingStep)} onClick={() => {
           void deleteArtifacts(deletingStep.id).then(() => { setDeleteTarget(null); setRetry(value => value + 1) })
         }}>{busy ? t('deleting') : t('deleteStepMaterials')}</Button>
       </div>

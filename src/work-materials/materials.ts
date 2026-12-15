@@ -2,15 +2,16 @@
  * FILE: plugin/src/work-materials/materials.ts
  * DESCRIPTION: List, read and version-save permitted project documents
  */
+import { writeConfirmed } from '../dsh-integration/file-write.ts'
 import { ownMessage, withUiMessage, messageOf, externalMessage } from '../ui-message.ts'
 import { diagnosticAccepted, diagnosticOperation, diagnosticPublication, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
-import type { FileSystem,FsVersion } from '@deepseek-ai/dsh-fs'
+import type { FileSystem,FsVersion,FsTarget } from '@deepseek-ai/dsh-fs'
 import { join } from 'node:path'
 import { assertProjectWritable,readSavedTaskState,readTaskProcess } from '../task-management/queries.ts'
 import type { MaterialDocument,MaterialFile,MaterialGroup } from '../types.ts'
 import type { MutationProgress } from '../step-execution/types.ts'
-import { OperationRefusal } from '../step-execution/application/observe-run.ts'
+import { OperationRefusal } from '../operation-problem.ts'
 import { createArtifactScanner,KNOWLEDGE_ROOT,targetFor } from '../work-materials/artifact-files.ts'
 export { targetFor } from '../work-materials/artifact-files.ts'
 
@@ -116,35 +117,11 @@ export async function saveMaterial(
       diagnosticAccepted({ path, text, version })
       progress?.submitting()
       const document = await diagnosticPublication(async (): Promise<MaterialDocument> => {
-        try {
-          const outcome = await fs.writeText(target, text, { kind: 'replaceIfVersion', version: version as FsVersion }, signal, { mode: 'workspace-write', workspaceRoot: cwd })
-          // FsWriteOutcome.after normalizes line endings for diffs, not persisted bytes.
-          return { path, text, version: outcome.version, format: 'markdown' }
-        } catch (error) {
-          if (error !== null && typeof error === 'object' && 'code' in error
-            && ['FS_STALE_VERSION', 'FS_NOT_OBSERVED', 'FS_PERMISSION_DENIED', 'FS_SANDBOX_DENIED'].includes(String(error.code))) throw error
-          try {
-            signal.throwIfAborted()
-            const resolved = await targetFor(fs, cwd, path, signal)
-            if (resolved.targetKey !== target.targetKey) throw error
-            const entry = await fs.lstat(path, { cwd }, signal)
-            if (entry?.type !== 'file') throw error
-            const before = await fs.stat(target, signal)
-            if (before?.type !== 'file' || !before.version || (before.size !== undefined && before.size > MAX_BYTES)) throw error
-            const bytes = await fs.readBytes(target, signal, MAX_BYTES)
-            const after = await fs.stat(target, signal)
-            const finalTarget = await targetFor(fs, cwd, path, signal)
-            const finalEntry = await fs.lstat(path, { cwd }, signal)
-            signal.throwIfAborted()
-            if (after?.type !== 'file' || after.version !== before.version
-              || finalTarget.targetKey !== target.targetKey || finalEntry?.type !== 'file' || finalEntry.version !== after.version
-              || bytes.length !== prepared.length || !bytes.every((byte, index) => byte === prepared[index])) throw error
-            return { path, text, version: after.version, format: 'markdown' }
-          } catch {
-            // A failed verification cannot reclassify the uncertain original write.
-            throw error
-          }
-        }
+        const outcome = await writeConfirmed(fs, target, text, { kind: 'replaceIfVersion', version: version as FsVersion }, signal,
+          { mode: 'workspace-write', workspaceRoot: cwd }, { readSignal: signal,
+            verify: read => verifyMaterialWrite(fs, cwd, path, target, signal, read),
+          })
+        return { path, text, version: outcome.version!, format: 'markdown' }
       }, target, 'writeText')
       progress?.confirmed(document)
       return document
@@ -153,3 +130,23 @@ export async function saveMaterial(
   })
 }
 // END_METHOD_saveMaterial
+
+/** Keep document identity and version stable around the caller's exact-byte check.
+ */
+export async function verifyMaterialWrite(fs: FileSystem, cwd: string, path: string, target: FsTarget,
+  signal: AbortSignal, read: (limit?: number) => Promise<void>): Promise<FsVersion> {
+  signal.throwIfAborted()
+  const resolved = await targetFor(fs, cwd, path, signal)
+  const entry = await fs.lstat(path, { cwd }, signal)
+  const before = await fs.stat(target, signal)
+  if (resolved.targetKey !== target.targetKey || entry?.type !== 'file' || before?.type !== 'file'
+    || !before.version || (before.size !== undefined && before.size > MAX_BYTES)) throw new Error('Document target is not stable')
+  await read(MAX_BYTES)
+  const after = await fs.stat(target, signal)
+  const finalTarget = await targetFor(fs, cwd, path, signal)
+  const finalEntry = await fs.lstat(path, { cwd }, signal)
+  signal.throwIfAborted()
+  if (after?.type !== 'file' || after.version !== before.version || finalTarget.targetKey !== target.targetKey
+    || finalEntry?.type !== 'file' || finalEntry.version !== after.version) throw new Error('Document target changed during verification')
+  return after.version
+}

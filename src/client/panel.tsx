@@ -2,19 +2,19 @@
  * FILE: plugin/src/client/panel.tsx
  * DESCRIPTION: Keep panel state and coordinate user actions
  */
+import { taskActionClass } from './action-styles.ts'
 import { notice, noticeText, messageText, type Notice } from './messages.ts'
 import { messageOf } from '../ui-message.ts'
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type { WorkspaceSnapshot,WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { Button,IconListPenOutlineRegular,IconRefreshOutlineRegular,IconSettingsOutlineRegular,IconWarningTriangleOutlineRegular,Modal,SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace,PropsLocale,PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button,IconListPenOutlineRegular,IconRefreshOutlineRegular,IconSettingsOutlineRegular,IconWarningTriangleOutlineRegular,Modal,SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace,PropsLocale,PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { CreateTaskRequest,TaskCreationConfirmation,InitializeProjectRequest,MaterialDocument,MaterialGroup,McpPanelSnapshot,ProcessDefinition,ProcessDocument,ProcessTemplateLanguage,ProjectChange,ProjectPresence,ProjectSettings,ProjectView,RoleDocument,RunModel,RunView,SessionActivity,ExecutionStatistics as Statistics,TaskView } from 'dsh-aicraft/types'
-import { useCallback,useEffect,useLayoutEffect,useId,useRef,useState,type CSSProperties,type ReactNode } from 'react'
-import { checkTaskCreation } from '../dsh-integration/creation-result.ts'
-import { OperationPresentationError } from '../dsh-integration/operation-result.ts'
-import type { VerificationRequest } from '../types.ts'
-import { isCreationRefusal,latestCreation,type TaskCreationAttempt } from './task-creation.ts'
+import type { CreateTaskRequest,TaskCreationConfirmation,InitializeProjectRequest,MaterialDocument,MaterialGroup,McpPanelSnapshot,ProcessDefinition,ProcessDocument,ProcessTemplateLanguage,ProjectChange,ProjectPresence,ProjectSettings,ProjectView,RoleDocument,RunModel,RunView,SessionActivity,ExecutionStatistics as Statistics } from 'dsh-aicraft/types'
+import { useCallback,useEffect,useLayoutEffect,useId,useRef,useState,useSyncExternalStore,type CSSProperties,type ReactNode } from 'react'
+import { ProjectSelectionController } from './project-selection.ts'
+import { executorLaunches, selectedLaunch, type LaunchSnapshot } from './executor-launch.ts'
+import { awaitingCreation, creationHistory, isCreationRefusal, latestCreation, type TaskCreationAttempt } from './task-creation.ts'
 import { CreateTaskForm } from './create-task.tsx'
 import { TariffIndicator } from './tariff-indicator.tsx'
 import type { TariffStatus } from '../types.ts'
@@ -26,7 +26,7 @@ import { MaterialsBrowser } from './materials-browser.tsx'
 import { TaskFooter } from './mcp-connections-panel.tsx'
 import { ProjectPicker,TaskPicker } from './pickers.tsx'
 import { ProcessSettings } from './process-settings.tsx'
-import { projectReader } from './project-sync.ts'
+import { observeProject } from './project-observation.ts'
 import { RunHistory } from './run-history.tsx'
 import { StepActions,TaskStages } from './task-view.tsx'
 
@@ -67,7 +67,8 @@ export interface PanelFace {
   reopenTask(workspaceId: string, taskId: string): Promise<ProjectView>
   closeTask(workspaceId: string, taskId: string): Promise<ProjectView>
   startStep(workspaceId: string, taskId: string, stepId: string, model: RunModel | null, attemptId: string): Promise<RunView>
-  observeRun(workspaceId: string, taskId: string, runId: string | null, attemptId: string | null): Promise<import('../types.ts').RunObservation>
+  /** Cancel explicit verification independently of history navigation.*/
+  observeRun(workspaceId: string, taskId: string, runId: string | null, attemptId: string | null, signal?: AbortSignal): Promise<import('../types.ts').RunObservation>
   loadMaterials(workspaceId: string, taskId: string | null, signal: AbortSignal): Promise<MaterialGroup[]>
   loadMaterial(workspaceId: string, path: string, signal: AbortSignal): Promise<MaterialDocument>
   /**
@@ -91,14 +92,45 @@ export interface PanelFace {
 export type PanelProps = PropsRuntime<'main'> & PropsLocale<'aicraft'> & InjectFace<PanelFace> & { sessionId?: SessionId; visible: boolean }
 
 type Operation = 'prepare' | 'create' | 'goto' | 'return' | 'skip' | 'complete' | 'close' | 'reopen' | 'start' | 'prompt' | 'delete-materials' | 'set-model'
-interface PendingLaunch {
-  workspaceId: string
-  taskId: string
-  attemptId: string
-  message: Notice
-  verification?: VerificationRequest
-  checkError?: Notice
+/** Limit project preparation feedback to the panel.
+ */
+export const initProjectStyles = `
+section[aria-label="AICraft"] .aicraft-init-project {
+  background: var(--dsw-alias-interactive-bg-hover);
+  border: 1px solid var(--dsw-alias-border-l3);
+  transition: background-color 100ms, filter 100ms;
 }
+section[aria-label="AICraft"] .aicraft-init-project:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+section[aria-label="AICraft"] .aicraft-init-project:active:not(:disabled) {
+  filter: brightness(0.95);
+}
+`
+
+/** Use the stage header surface for the view switch.
+ */
+export const viewTabStyles = `
+.aicraft-view-tabs[role="tablist"] {
+  background: var(--aicraft-stage-header, var(--dsw-alias-interactive-bg-hover));
+}
+`
+
+/**
+ * Animate only the manual refresh indicator. Busy state belongs to the button.
+ */
+export const refreshStyles = `
+@keyframes aicraft-refresh {
+  to { transform: rotate(360deg); }
+}
+.aicraft-refreshing {
+  animation: aicraft-refresh 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .aicraft-refreshing { animation: none; }
+}
+`
+
 /**
  * START_METHOD_AicraftPanel
  * Render persistent selection rows, action content and one shared context footer.
@@ -115,7 +147,7 @@ export function AicraftPanel({ t, checkConnection, loadProjects, loadProject, fo
 PanelProps): ReactNode {
   const connectionGeneration = useConnectionGeneration()
   const preference = useProjectSelection()
-  const initialSelectionDone = useRef(false)
+  const [projectSelection] = useState(() => new ProjectSelectionController())
   const costPreference = useCostPreference()
   const costEnabled = costPreference.status === 'ready' && costPreference.enabled === true
   const tariff = <TariffIndicator t={t} load={readCostStatus} active={visible && connectionGeneration !== null && costEnabled}
@@ -130,43 +162,27 @@ PanelProps): ReactNode {
     taskId: string
     taskTitle: string } | null>(null)
   const [initializingProjectId, setInitializingProjectId] = useState<string | null>(null)
-  const [projectId, setProjectId] = useState<string | null>(null)
+  const projectId = useSyncExternalStore(projectSelection.subscribe, projectSelection.getSnapshot)
   /** Restore once from confirmed profile and registry facts; manual choice wins late reads.
    */
   useEffect(() => {
-    if (initialSelectionDone.current || preference.status !== 'ready' || !preference.selection
-      || workspaceSnapshot.phase !== 'ready' || workspaceSnapshot.state !== 'idle' || connectionGeneration === null) return
-    const selection = preference.selection
-    if (selection.kind === 'unset') {
-      const currentProject = workspaces.find(project => sessionId !== undefined && project.sessionIds.includes(sessionId))
-      if (!currentProject) return
-      initialSelectionDone.current = true
-      setProjectId(currentProject.workspaceId)
-    } else {
-      initialSelectionDone.current = true
-      setProjectId(selection.kind === 'project' && workspaces.some(project => project.workspaceId === selection.workspaceId)
-        ? selection.workspaceId : null)
-    }
-  }, [preference, workspaceSnapshot, connectionGeneration, sessionId, workspaces])
+    projectSelection.restore(preference,
+      workspaceSnapshot.phase === 'ready' && workspaceSnapshot.state === 'idle' && connectionGeneration !== null,
+      workspaces.map(project => project.workspaceId),
+      workspaces.find(project => sessionId !== undefined && project.sessionIds.includes(sessionId))?.workspaceId ?? null)
+  }, [projectSelection, preference, workspaceSnapshot, connectionGeneration, sessionId, workspaces])
   /** Change local context immediately and send exactly one explicit preference write.
    */
   const selectProject = (id: string) => {
-    initialSelectionDone.current = true
-    setProjectId(id || null)
-    void saveProjectSelection(id ? { kind: 'project', workspaceId: id } : { kind: 'cleared' })
+    void projectSelection.select(id || null, saveProjectSelection)
   }
   const [creationAttempts, setCreationAttempts] = useState<Record<string, TaskCreationAttempt>>({})
-  const attempts = useRef(creationAttempts)
-  attempts.current = creationAttempts
-  const creationSequence = useRef(0)
-  const updateAttempt = (workspaceId: string, update: (previous: TaskCreationAttempt | undefined) => TaskCreationAttempt) => {
-    const attempt = update(latestCreation(attempts.current, workspaceId))
-    const next = { ...attempts.current, [JSON.stringify([workspaceId, attempt.taskIdentifier])]: attempt }
-    attempts.current = next
-    setCreationAttempts(next)
-  }
+  const [attempts] = useState(() => creationHistory(setCreationAttempts))
   const creation = projectId ? latestCreation(creationAttempts, projectId) : undefined
-  const pendingCreation = creation && ['created', 'unknown'].includes(creation.outcome) && creation.check?.outcome !== 'found'
+  const pendingCreation = awaitingCreation(creation)
+  // Only the exact diagnostic borrowed from this snapshot is already visible in the check.
+  const checkIssue = creation?.outcome === 'unknown' && creation.check?.outcome === 'unavailable'
+    ? creation.check.reasonMessage : undefined
   const [readError, setReadError] = useState<{ workspaceId: string; message: Notice } | null>(null)
   const [creatingTaskProjectId, setCreatingTaskProjectId] = useState<string | null>(null)
   const [finishingTask, setFinishingTask] = useState<string | null>(null)
@@ -217,7 +233,7 @@ PanelProps): ReactNode {
    */
   useLayoutEffect(() => {
     const node = scrollRef.current
-    const last = node?.querySelector<HTMLElement>('.aicraft-task-action:last-child')
+    const last = node?.querySelector<HTMLElement>(`.${taskActionClass}:last-child`)
     if (!last) return
     const measure = () => {
       const height = last.getBoundingClientRect().height
@@ -251,14 +267,17 @@ PanelProps): ReactNode {
   const showStageMaterials = (stepId: string) => setView({ key: viewKey, mode: 'materials', group: `step:${stepId}` })
   const [operation, setOperation] = useState<'idle' | Operation>('idle')
   const [operationError, setOperationError] = useState<{ projectId: string; message: Notice } | null>(null)
-  const [pendingStarts, setPendingStarts] = useState<Record<string, PendingLaunch>>({})
-  const pendingStart = pendingStarts[viewKey] ?? null
-  const updatePendingStart = (key: string, value: PendingLaunch | null) => setPendingStarts((previous) => {
-    const next = { ...previous }
-    if (value) next[key] = value
-    else delete next[key]
-    return next
-  })
+  const [launchSnapshot, setLaunchSnapshot] = useState<LaunchSnapshot>(() => new Map())
+  const [launches] = useState(() => executorLaunches(setLaunchSnapshot))
+  const [launchRevision, setLaunchRevision] = useState(0)
+  const attempt = selected && viewedTask && selectedLaunch(launchSnapshot, selected.workspaceId, viewedTask.id)
+  const pendingStart = attempt?.outcome === 'unknown' ? attempt : null
+  const initializing = selected?.workspaceId === initializingProjectId
+  const checkingEnabled = visible && section === 'task' && mode === 'stages' && !initializing && !pendingCreation
+    && connectionGeneration !== null
+  /** Invalidate checks at view commit, even if the same selection immediately returns.
+   */
+  useLayoutEffect(() => launches.cancel, [launches, checkingEnabled, selected?.workspaceId, viewedTask?.id, connectionGeneration])
   const [connectionError, setConnectionError] = useState<Notice | null>(null)
   useEffect(() => {
     let active = true
@@ -278,91 +297,44 @@ PanelProps): ReactNode {
     if (!visible || operation !== 'idle') return
     if (!selected) { setSnapshot(null); setTaskPhase('idle'); return }
     const workspaceId = selected.workspaceId, taskId = viewedTask?.id ?? null
-    const controller = new AbortController()
     const requestedRefresh = refreshSequence.current
     const finishRefresh = () => setRefreshRequest(current =>
       current?.id === requestedRefresh && current.workspaceId === workspaceId ? null : current)
-    let watching = false, synchronized = false
-    // Rebinding an observer must retain the already loaded project view.
     if (!project) setTaskPhase('loading')
-    const read = projectReader(
-      async (signal) => {
-        const attempt = latestCreation(attempts.current, workspaceId)
-        return { value: await loadProject(workspaceId, signal), attempt }
-      }, controller.signal, () => connectionGeneration !== null,
-      ({ value, attempt }) => {
-        const current = latestCreation(attempts.current, workspaceId)
-        // A found task ends creation guidance; later reads retain ordinary project errors.
-        if (attempt && attempt === current && attempt.check?.outcome !== 'found'
-          && ['created', 'unknown'].includes(attempt.outcome)) {
-          const check = checkTaskCreation(workspaceId, attempt.taskIdentifier, value)
-          updateAttempt(workspaceId, previous => ({ ...previous!, check }))
-          if (check.outcome === 'found') selectTask(workspaceId, attempt.taskIdentifier)
-        }
+    const observation = observeProject({
+      workspaceId, taskId, loadProject, followProject, connected: connectionGeneration !== null,
+      capture: () => ({ creationKey: attempts.capture(workspaceId), updateLaunch: launches.capture(workspaceId) }),
+      publish(value, { creationKey, updateLaunch }) {
+        const result = attempts.reconcile(workspaceId, creationKey, value)
+        if (!result) return false
+        updateLaunch(value)
+        if (result.select) selectTask(workspaceId, result.select)
         setReadError(null)
-        synchronized = true
-        setSnapshotProjectId(workspaceId); setSnapshot(value); setTaskPhase('ready'); setWatchReady(watching)
+        setSnapshotProjectId(workspaceId); setSnapshot(value); setTaskPhase('ready')
+        return true
       },
-      (error) => {
-        synchronized = false; setTaskPhase('failed'); setWatchReady(false)
-        const message = notice(error)
-        setReadError({ workspaceId, message })
-        const current = latestCreation(attempts.current, workspaceId)
-        if (current && current.outcome === 'unknown' && current.check?.outcome !== 'found') updateAttempt(workspaceId, previous => ({ ...previous!,
-          check: checkTaskCreation(workspaceId, current.taskIdentifier, null,
-            error instanceof Error ? error.message : String(error), messageOf(error)) }))
+      failed(error, { creationKey, updateLaunch }) {
+        const result = attempts.reconcile(workspaceId, creationKey, null, error)
+        if (!result) return false
+        updateLaunch(null)
+        setTaskPhase('failed')
+        setReadError(result.explainInCheck ? null : { workspaceId, message: notice(error) })
+        return true
       },
-      finishRefresh,
-    )
-    requestProjectRead.current = read
-    read()
-    void (async () => {
-      try {
-        for await (const frame of followProject(workspaceId, taskId, controller.signal)) {
-          if (controller.signal.aborted) return
-          const artifactPath = (path: string) => path.startsWith('.aicraft/knowledge-base')
-            || (taskId !== null && new RegExp(`^\\.aicraft/tasks/${taskId}/[a-z][a-z0-9-]*(?:/|$)`).test(path))
-          const projectChanged = frame.kind === 'ready' || frame.paths.some(path => !path.startsWith('$git/') && !artifactPath(path))
-          watching = true
-          if (frame.kind === 'ready') { synchronized = false; setWatchReady(false) }
-          // A read started before an incremental update must not overwrite that newer snapshot field.
-          if (projectChanged || (read.pending() && (frame.branch !== undefined || frame.counts.length > 0))) read()
-          if (frame.branch !== undefined) setSnapshot(previous => previous && ({ ...previous, branch: frame.branch! }))
-          if (frame.counts.length) setSnapshot((previous) => {
-            if (!previous) return previous
-            const update = (task: TaskView) => ({ ...task, steps: task.steps.map((step) => {
-              const count = frame.counts.find(value => value.taskId === task.id && value.stepId === step.id)
-              return count ? { ...step, artifactCount: count.count, artifactIssue: count.issue,
-                artifactIssueMessage: count.issueMessage } : step
-            }) })
-            return { ...previous, task: { ...previous.task, tasks: previous.task.tasks.map(update), allTasks:
-               previous.task.allTasks.map(update) } }
-          })
-          if (frame.kind === 'ready' || frame.paths.some(artifactPath) || projectChanged) setArtifactRevision(value => value + 1)
-          if (frame.kind === 'ready' || frame.paths.some(path => path.startsWith('.aicraft/config/') || path === '.aicraft/project-rules.md' || path === '.aicraft/agent-rules.md')) setSettingsRevision(value => value + 1)
-          if (frame.sessions.length) setSessionActivity((previous) => {
-            const next = { ...previous }
-            for (const activity of frame.sessions) next[activity.id] = { ...activity, completed: activity.running ? previous[activity.id]?.completed ?? '' : activity.revision }
-            return JSON.stringify(previous) === JSON.stringify(next) ? previous : next
-          })
-          setWatchError(null); setWatchReady(synchronized)
-        }
-      } catch (error) {
-        watching = false
-        if (!controller.signal.aborted) {
-          setWatchReady(false)
-          setWatchError(notice(error, { key: 'automaticUpdatesEnded' }))
-        }
-      }
-    })()
-    return () => { requestProjectRead.current = null; controller.abort() }
+      setSnapshot, setSessionActivity, setWatchReady, finishRefresh,
+      artifactsChanged: () => setArtifactRevision(value => value + 1),
+      settingsChanged: () => setSettingsRevision(value => value + 1),
+      watchFailed: error => setWatchError(notice(error, { key: 'automaticUpdatesEnded' })),
+    })
+    requestProjectRead.current = observation.read
+    return () => { requestProjectRead.current = null; observation.close() }
   }, [selected?.workspaceId, viewedTask?.id, visible, section, operation,
-    followProject, loadProject, refresh, connectionGeneration, selectTask])
+    followProject, loadProject, refresh, connectionGeneration, selectTask, attempts, launches, launchRevision])
   /**
    * Serialize panel mutations and display their result or the confirmation and refresh failure.
    */
   const executeMutation = async (kind: Operation, call: (workspaceId: string) => Promise<ProjectView>, succeeded?: () =>
-  void, failed?: (workspaceId: string, error: unknown) => boolean): Promise<void> => {
+  void): Promise<void> => {
     if (!selected || operation !== 'idle') return
     const workspaceId = selected.workspaceId
     setOperation(kind)
@@ -375,7 +347,7 @@ PanelProps): ReactNode {
       setProjectPresence(items => [...items.filter(item => item.workspaceId !== workspaceId), { workspaceId, hasAicraft: value.prepared }])
       succeeded?.()
     } catch (error) {
-      if (!failed?.(workspaceId, error)) setOperationError({ projectId: workspaceId, message: notice(error) })
+      setOperationError({ projectId: workspaceId, message: notice(error) })
       if (kind !== 'create') setRefresh(value => value + 1)
     } finally {
       setOperation('idle')
@@ -386,18 +358,16 @@ PanelProps): ReactNode {
    */
   const submitCreation = async (request: CreateTaskRequest): Promise<void> => {
     if (!selected || operation !== 'idle' || pendingCreation) return
-    const workspaceId = selected.workspaceId, sequence = ++creationSequence.current
-    updateAttempt(workspaceId, () => ({ workspaceId, taskIdentifier: request.taskIdentifier, sequence, request,
-      outcome: 'sending', confirmation: null, reason: null, check: null }))
+    const workspaceId = selected.workspaceId
+    const key = attempts.start(workspaceId, request)
     setOperation('create'); setOperationError(null)
     try {
       const confirmation = await createTask(workspaceId, request)
-      updateAttempt(workspaceId, previous => ({ ...previous!, outcome: 'created', confirmation }))
-      setCreatingTaskProjectId(null)
+      if (attempts.finish(key, { outcome: 'created', confirmation })) setCreatingTaskProjectId(null)
     } catch (error) {
       const refused = isCreationRefusal(error, request.taskIdentifier)
       const message = notice(error)
-      updateAttempt(workspaceId, previous => ({ ...previous!, outcome: refused ? 'not-created' : 'unknown', reason: message }))
+      if (!attempts.finish(key, { outcome: refused ? 'not-created' : 'unknown', reason: message })) return
       if (refused) setOperationError({ projectId: workspaceId, message: notice(message, { key: 'creationRefused' }) })
       else setCreatingTaskProjectId(null)
     } finally { setOperation('idle') }
@@ -408,51 +378,21 @@ PanelProps): ReactNode {
   const mutateTask = (kind: 'goto' | 'skip' | 'complete' | 'close', taskId: string, stepId?: string): Promise<void> =>
     executeMutation(kind, workspaceId => kind === 'close' ? closeTask(workspaceId, taskId)
       : kind === 'goto' ? goToStep(workspaceId, taskId, stepId!) : kind === 'skip' ? skipStep(workspaceId, taskId, stepId!) : completeStep(workspaceId, taskId, stepId!))
-  /** Launch a stage with a stable attempt identity retained by the panel.
+  /** Both model choices resume the shared project observation after dispatch.
    */
-  const launch = (taskId: string, stepId: string, model: RunModel | null) => {
-    if (!selected) return
-    const attemptId = crypto.randomUUID()
-    const key = `${selected.workspaceId}:${taskId}`
-    const original: PendingLaunch = { workspaceId: selected.workspaceId, taskId, attemptId, message: notice({ key: 'launchAwaiting' }) }
-    let uncertain = false
-    void executeMutation('start', async (workspaceId) => {
-      let run: RunView
-      try { run = await startStep(workspaceId, taskId, stepId, model, attemptId) }
-      catch (error) {
-        uncertain = !(error instanceof OperationPresentationError) || Boolean(error.verification)
-        if (error instanceof OperationPresentationError) updatePendingStart(key, error.verification ? { ...original,
-          message: notice(error), verification: error.verification } : null)
-        else updatePendingStart(key, { ...original, message: notice(error, { key: 'outcomeUnknown' }) })
-        throw error
-      }
-      updatePendingStart(key, null)
-      try { return await loadProject(workspaceId, new AbortController().signal) }
-      catch (error) { throw notice(error, { key: 'executorStarted', params: { sessionId: run.sessionId } }) }
-    }, undefined, () => uncertain)
-  }
-  /** Read the original attempt or its source document after an uncertain launch.
-   */
-  const checkStart = async () => {
-    if (!pendingStart) return
-    const original = pendingStart, key = `${original.workspaceId}:${original.taskId}`
+  const launch = async (taskId: string, stepId: string, model: RunModel | null) => {
+    if (!selected || operation !== 'idle') return
+    setOperation('start')
+    setOperationError(null)
     try {
-      if (original.verification && original.verification.workspaceId !== original.workspaceId) throw { key: 'verificationForeign' }
-      if (original.verification?.operation === 'material' && original.verification.path) {
-        const document = await loadMaterial(original.workspaceId, original.verification.path, new AbortController().signal)
-        openMaterial(original.workspaceId, selected?.title ?? original.workspaceId, document.path, document)
-        updatePendingStart(key, { ...original, checkError: undefined, message: notice({ key: 'launchDocumentReadable' }) })
-        return
-      }
-      const observed = await observeRun(original.workspaceId, original.taskId, null, original.attemptId)
-      updatePendingStart(key, { ...original, checkError: undefined, message: notice({ key: 'launchFound', params: { outcome: observed.initialOutcome.state, availability: observed.availability.executor.state } }) })
-      setRefresh(value => value + 1)
-    } catch (error) {
-      updatePendingStart(key, { ...original, checkError: notice(error) })
+      await launches.start(selected.workspaceId, taskId, stepId, model, startStep)
+    } finally {
+      // A fast response can batch both operation changes into one render.
+      setLaunchRevision(value => value + 1)
+      setOperation('idle')
     }
   }
   const needsInitialization = project && (!project.prepared || project.processes.length === 0)
-  const initializing = selected?.workspaceId === initializingProjectId
   const taskPath = viewedTask ? `.aicraft/tasks/${viewedTask.id}` : null
   const taskBranch = viewedTask?.createdBranch
   const branchMismatch = Boolean(project?.branch && taskBranch && taskBranch !== project.branch)
@@ -489,9 +429,6 @@ PanelProps): ReactNode {
   </Button>
   const panelContent = <div ref={scrollRef} className="aicraft-panel-scroll" style={{ flex: '1 0 0', minHeight: taskMinimum, overflowY: 'auto', scrollbarGutter: 'stable' }}>
     <div style={{ padding: 20, width: '100%', boxSizing: 'border-box' }}>
-      <style>{'.aicraft-destructive-confirm { color: var(--dsw-alias-state-error-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, transparent); background: var(--dsw-alias-interactive-bg-hover-danger); } .aicraft-destructive-confirm:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 18%, transparent); } .aicraft-destructive-confirm:active:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 24%, transparent); } .aicraft-step-menu [role="separator"] { height: 1px; min-height: 1px; flex-shrink: 0; background: var(--dsw-alias-border-l3); } section[aria-label="AICraft"] .aicraft-init-project { background: var(--dsw-alias-interactive-bg-hover); border: 1px solid var(--dsw-alias-border-l3); transition: background-color 100ms, filter 100ms; } section[aria-label="AICraft"] .aicraft-init-project:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); } section[aria-label="AICraft"] .aicraft-init-project:active:not(:disabled) { filter: brightness(0.95); } .aicraft-task-menu > [role="presentation"] { max-height: 260px; overflow-y: auto; } .aicraft-task-menu [role="menuitem"] { height: 52px; box-sizing: border-box; }'}</style>
-      <style>{'.aicraft-view-tabs[role="tablist"] { background: var(--aicraft-stage-header, var(--dsw-alias-interactive-bg-hover)); } .aicraft-task-action { border: 1px solid var(--dsw-alias-border-l3); background: var(--dsw-alias-interactive-bg-hover); box-shadow: 0 1px 2px #0000000c; transition: background-color 120ms, box-shadow 120ms, transform 80ms; } .aicraft-task-action:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); box-shadow: 0 2px 4px #00000014; } .aicraft-task-action:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }'}</style>
-      <style>{'@keyframes aicraft-refresh { to { transform: rotate(360deg); } } .aicraft-refreshing { animation: aicraft-refresh 1s linear infinite; } @media (prefers-reduced-motion: reduce) { .aicraft-refreshing { animation: none; } }'}</style>
       {requestDialog && <TaskRequestDialog key={JSON.stringify([requestDialog.workspaceId, requestDialog.taskId])} {
         ...requestDialog} t={t} load={loadMaterial} save={saveMaterial} close={() => setRequestDialog(null)} />}
       <div className="aicraft-selection-rows" style={{ display: 'grid', gridTemplateColumns: 'max-content minmax(0, 300px) 40px 40px', alignItems: 'center', gap: 8 }}>
@@ -540,7 +477,6 @@ PanelProps): ReactNode {
         {selected && project && !readingState && needsInitialization && !initializing && <Button variant="ghost" className="aicraft-init-project" disabled={operation !== 'idle'} onClick={() => setInitializingProjectId(selected.workspaceId)}
           style={{ marginTop: 14, height: 40, borderRadius: 7, whiteSpace: 'nowrap' }}>{t(operation === 'prepare' ? 'preparing' : 'initProject')}</Button>}
         {projectsError !== null && <p role="alert" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{noticeText(t, projectsError)}</p>}
-        {selected && taskPhase === 'failed' && readError?.workspaceId !== selected.workspaceId && <p role="alert">{t('loadFailed')}</p>}
         {pendingCreation && creation?.confirmation && <div role="status" data-testid="task-creation-confirmation">
           <p>{t('taskCreated')}: {creation.confirmation.taskIdentifier} — {creation.confirmation.title}</p>
           <p>{t('creationInitialState')}</p>
@@ -581,7 +517,7 @@ PanelProps): ReactNode {
             {(snapshot?.kind === 'invalid' || snapshot?.kind === 'ambiguous') && <div role="alert">
               <p>{t(snapshot.kind)}</p>
               {snapshot.kind === 'invalid' && readOnlyProject && <p>{t('ambiguous')}</p>}
-              <ul>{snapshot.issues.map((issue, index) => <li key={issue} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{messageText(t, snapshot.issueMessages?.[index],
+              <ul>{snapshot.issues.map((issue, index) => checkIssue && snapshot.issueMessages?.[index] === checkIssue ? null : <li key={issue} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{messageText(t, snapshot.issueMessages?.[index],
                 issue)}</li>)}{readOnlyProject && openTasks.map(task => <li key={task.id}>{
                 task.title}</li>)}</ul>
             </div>}
@@ -611,15 +547,20 @@ PanelProps): ReactNode {
                   active={visible && watchReady && section === 'task' && mode === 'stages'} revision={JSON.stringify([task.runs.filter(run => !['starting', 'running'].includes(run.status)).map(run => [run.id, run.finishedAt]), Object.values(sessionActivity).filter(item => item.completed).map(item => [item.id, item.completed])])} load={statistics} includeCost={costEnabled} costEpoch={costPreference.epoch} />}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexShrink: 0 }}>
                   {operation !== 'idle' && <span role="status">{t('saving')}</span>}
-                  <Button type="button" variant="outline" className="aicraft-task-action" disabled={!canManageTask || operation !== 'idle' || taskRunning} onClick={() => setFinishingTask(task.id)}>{t('closeTask')}</Button>
-                  {task.status !== 'open' && <Button type="button" variant="outline" className="aicraft-task-action" disabled={snapshot?.kind !== 'empty' || operation !== 'idle' || hasActiveRun}
+                  <Button type="button" variant="outline" className={taskActionClass} disabled={!canManageTask || operation !== 'idle' || taskRunning} onClick={() => setFinishingTask(task.id)}>{t('closeTask')}</Button>
+                  {task.status !== 'open' && <Button type="button" variant="outline" className={taskActionClass} disabled={snapshot?.kind !== 'empty' || operation !== 'idle' || hasActiveRun}
                     onClick={() => { void executeMutation('reopen', workspaceId => reopenTask(workspaceId, task.id)) }}>{t('reopenTask')}</Button>}
                 </div>
               </div>
-              {pendingStart && operation !== 'start' && pendingStart.workspaceId === selected?.workspaceId && pendingStart.taskId === task.id && <div role="alert">
-                <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{noticeText(t, pendingStart.message)} {t('uiCheckThisOriginalLaunchBeforeStartingAnotherOne')}</p>
+              {attempt?.outcome === 'rejected' && <p role="alert" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{noticeText(t, attempt.reason)}</p>}
+              {attempt?.outcome === 'confirmed' && attempt.refresh === 'failed' && <p role="alert">{t('executorStarted', { sessionId: attempt.run.sessionId })}</p>}
+              {pendingStart && selected && <div role="alert">
+                <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{noticeText(t, pendingStart.result ?? pendingStart.reason)} {t('uiCheckThisOriginalLaunchBeforeStartingAnotherOne')}</p>
                 {pendingStart.checkError && <p role="alert" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{noticeText(t, pendingStart.checkError)}</p>}
-                <Button variant="outline" onClick={() => { void checkStart() }}>{t('uiCheckOriginalLaunch')}</Button>
+                <Button variant="outline" disabled={!checkingEnabled} onClick={() => {
+                  void launches.check(pendingStart, selected.title, { loadMaterial, openMaterial, observeRun },
+                    () => requestProjectRead.current?.())
+                }}>{t('uiCheckOriginalLaunch')}</Button>
               </div>}
             </div>)}
           </div>

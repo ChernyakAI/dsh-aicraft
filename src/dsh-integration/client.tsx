@@ -10,20 +10,21 @@ import type { } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { } from '@deepseek-ai/dsh-client-ui-sidebar/client'
-import type { InjectFace,PropsLocale,PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace,PropsLocale,PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { withUiMessage } from '../ui-message.ts'
 import { notice } from '../client/messages.ts'
-import { aicraftTextStyles } from '../client/theme-text.ts'
+import { aicraftStyles } from '../client/styles.ts'
 import { SettingsPage } from '../client/settings-page.tsx'
-import type { McpProfileAction } from './mcp-profile-data.ts'
-import { AppearanceSettings } from './appearance-settings.tsx'
-import { mountAppearance } from './appearance-controller.tsx'
+import type { McpProfileAction } from '../mcp-access/mcp-profile-data.ts'
+import { ProfileSettings } from './appearance-settings.tsx'
+import { createThemes } from '../themes/controller.ts'
+import { themeHost } from './appearance-controller.tsx'
 import { mcpPanelObserver } from './mcp-panel-observer.ts'
 import { mountPanelNavigation } from './panel-navigation.ts'
 import { editorLocale } from './client-locale.tsx'
-import { requireConfirmation } from './operation-result.ts'
+import { requireConfirmation } from '../client/operation-result.ts'
 import type { OperationResult } from '../step-execution/types.ts'
 import type { ProjectChange } from 'dsh-aicraft/types'
 import { useEffect,useLayoutEffect,useRef,useSyncExternalStore,type ReactNode } from 'react'
@@ -54,17 +55,25 @@ export async function apply(ctx: Context): Promise<void> {
 /** Mount the shared settings page and panel bindings for the current DSH profile.
  */
 function mountProfile(ctx: Context): void {
-  const settings = new AppearanceSettings(ctx)
+  const settings = new ProfileSettings(ctx)
+  const themes = createThemes({
+    subscribe: settings.subscribe, getSnapshot: settings.getSnapshot,
+    setOneCDark: value => settings.setOneCDark(value),
+  })
+  const cost = {
+    subscribe: settings.subscribe, getCostSnapshot: settings.getCostSnapshot,
+    setCalculateCost: (value: boolean) => settings.setCalculateCost(value),
+  }
   const locale = editorLocale(ctx.locale)
-  ctx.effect(() => () => settings.dispose(), 'aicraft: profile settings observation')
+  ctx.effect(() => () => { themes.dispose(); settings.dispose() }, 'aicraft: profile settings observation')
   ctx.effect(() => {
     const style = document.createElement('style')
-    style.textContent = aicraftTextStyles
+    style.textContent = aicraftStyles
     document.head.appendChild(style)
     return () => style.remove()
-  }, 'aicraft: scoped text colors')
+  }, 'aicraft: presentation styles')
   ctx.inject(['theme'], (owner) => {
-    owner.effect(() => mountAppearance(owner, settings), 'aicraft: profile appearance')
+    owner.effect(() => themes.attach(themeHost(owner, themes.view)), 'aicraft: profile appearance')
   })
   const mcp = {
     /** Read the saved connections and the optional action outcome.*/
@@ -87,7 +96,7 @@ function mountProfile(ctx: Context): void {
     },
   }
   ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section',
-    id: 'aicraft', order: 65, label: 'AICraft' }, () => <SettingsPage settings={settings} locale={locale} mcp={mcp} />))
+    id: 'aicraft', order: 65, label: 'AICraft' }, () => <SettingsPage settings={themes.view} cost={cost} locale={locale} mcp={mcp} />))
   const t = ctx.locale.bind('aicraft')
   const panelId = 'aicraft' as MainPanelId
   ctx.inject(['remote', 'remote.aicraft', 'remote.session', 'connection', 'workspaces', 'sidebarRight', 'sidebarRightTabs', 'uiSession', 'uiWorkspace'], (panelCtx) => {
@@ -398,8 +407,8 @@ function mountProfile(ctx: Context): void {
       },
       /** Read linked conversation availability through the shared Remote run operation.
        */
-      observeRun: async (workspaceId, taskId, runId, attemptId) => {
-        const result = await panelCtx.remote.aicraft.run(workspaceId, taskId, runId, attemptId, workspaceId, null)
+      observeRun: async (workspaceId, taskId, runId, attemptId, signal) => {
+        const result = await panelCtx.remote.aicraft.run(workspaceId, taskId, runId, attemptId, workspaceId, null, signal)
         if (!result.ok) throw result.error
         return requireConfirmation(result.value)
       },
@@ -502,11 +511,13 @@ function mountProfile(ctx: Context): void {
       },
       /**
        * START_METHOD_modelCatalog
-       * Read the model catalog from the native DSH session service.
+       * Resolve the optional model service only when opening a model selector.
        */
 
       modelCatalog: async () => {
-        const result = await panelCtx.remote.session.modelCatalog()
+        const models = panelCtx.get('remote.models') as typeof panelCtx.remote.models | undefined
+        if (!models) throw withUiMessage(new Error('DSH model service is unavailable'), { key: 'unavailable', details: ['remote.models'] })
+        const result = await models.catalog()
         if (!result.ok) throw result.error
         return result.value
       },

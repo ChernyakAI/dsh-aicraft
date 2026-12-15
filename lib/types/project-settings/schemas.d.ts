@@ -1,7 +1,3 @@
-/**
- * FILE: plugin/src/project-settings/schemas.ts
- * DESCRIPTION: Validate the owning module data and inputs
- */
 import { z } from 'zod';
 /**
  * Validate editable process fields while retaining additional route metadata.
