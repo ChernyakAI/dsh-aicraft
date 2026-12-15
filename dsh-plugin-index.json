@@ -62,6 +62,17 @@
             "type": "npm",
             "registry": "https://registry.npmjs.org/"
           }
+        },
+        {
+          "version": "0.5.4",
+          "publishTimestamp": 1797328595,
+          "engines": {
+            "dsh": ">=0.3.0-rc.2"
+          },
+          "source": {
+            "type": "npm",
+            "registry": "https://registry.npmjs.org/"
+          }
         }
       ]
     }
