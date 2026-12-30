@@ -38,7 +38,8 @@ export declare const accountingSchema: z.ZodObject<{
         model: z.ZodString;
     }, z.core.$strip>>;
     attempt: z.ZodNullable<z.ZodObject<{
-        start: z.ZodNumber;
+        start: z.ZodNullable<z.ZodNumber>;
+        finished: z.ZodBoolean;
         route: z.ZodNullable<z.ZodObject<{
             provider: z.ZodString;
             model: z.ZodString;
@@ -91,17 +92,17 @@ export declare const accountingSchema: z.ZodObject<{
             durationMs: z.ZodNumber;
             samples: z.ZodNumber;
             reasons: z.ZodArray<z.ZodEnum<{
+                first: "first";
                 output: "output";
                 route: "route";
                 boundary: "boundary";
-                first: "first";
             }>>;
         }, z.core.$strip>>;
         reasons: z.ZodArray<z.ZodEnum<{
+            first: "first";
             output: "output";
             route: "route";
             boundary: "boundary";
-            first: "first";
         }>>;
     }, z.core.$strip>;
     timing: z.ZodObject<{
@@ -202,7 +203,8 @@ export declare const costSchema: z.ZodObject<{
         model: z.ZodString;
     }, z.core.$strip>>;
     attempt: z.ZodNullable<z.ZodObject<{
-        start: z.ZodNumber;
+        start: z.ZodNullable<z.ZodNumber>;
+        finished: z.ZodBoolean;
         route: z.ZodNullable<z.ZodObject<{
             provider: z.ZodString;
             model: z.ZodString;
@@ -310,7 +312,8 @@ export declare const costProjection: {
             model: z.ZodString;
         }, z.core.$strip>>;
         attempt: z.ZodNullable<z.ZodObject<{
-            start: z.ZodNumber;
+            start: z.ZodNullable<z.ZodNumber>;
+            finished: z.ZodBoolean;
             route: z.ZodNullable<z.ZodObject<{
                 provider: z.ZodString;
                 model: z.ZodString;
@@ -392,7 +395,8 @@ export declare const costProjection: {
                 model: z.ZodString;
             }, z.core.$strip>>;
             attempt: z.ZodNullable<z.ZodObject<{
-                start: z.ZodNumber;
+                start: z.ZodNullable<z.ZodNumber>;
+                finished: z.ZodBoolean;
                 route: z.ZodNullable<z.ZodObject<{
                     provider: z.ZodString;
                     model: z.ZodString;
@@ -471,7 +475,8 @@ export declare const costProjection: {
                 model: string;
             } | null;
             attempt: {
-                start: number;
+                start: number | null;
+                finished: boolean;
                 route: {
                     provider: string;
                     model: string;
@@ -548,7 +553,8 @@ export declare const accountingProjection: {
             model: z.ZodString;
         }, z.core.$strip>>;
         attempt: z.ZodNullable<z.ZodObject<{
-            start: z.ZodNumber;
+            start: z.ZodNullable<z.ZodNumber>;
+            finished: z.ZodBoolean;
             route: z.ZodNullable<z.ZodObject<{
                 provider: z.ZodString;
                 model: z.ZodString;
@@ -601,17 +607,17 @@ export declare const accountingProjection: {
                 durationMs: z.ZodNumber;
                 samples: z.ZodNumber;
                 reasons: z.ZodArray<z.ZodEnum<{
+                    first: "first";
                     output: "output";
                     route: "route";
                     boundary: "boundary";
-                    first: "first";
                 }>>;
             }, z.core.$strip>>;
             reasons: z.ZodArray<z.ZodEnum<{
+                first: "first";
                 output: "output";
                 route: "route";
                 boundary: "boundary";
-                first: "first";
             }>>;
         }, z.core.$strip>;
         timing: z.ZodObject<{
@@ -715,7 +721,8 @@ export declare const accountingProjection: {
                 model: z.ZodString;
             }, z.core.$strip>>;
             attempt: z.ZodNullable<z.ZodObject<{
-                start: z.ZodNumber;
+                start: z.ZodNullable<z.ZodNumber>;
+                finished: z.ZodBoolean;
                 route: z.ZodNullable<z.ZodObject<{
                     provider: z.ZodString;
                     model: z.ZodString;
@@ -768,17 +775,17 @@ export declare const accountingProjection: {
                     durationMs: z.ZodNumber;
                     samples: z.ZodNumber;
                     reasons: z.ZodArray<z.ZodEnum<{
+                        first: "first";
                         output: "output";
                         route: "route";
                         boundary: "boundary";
-                        first: "first";
                     }>>;
                 }, z.core.$strip>>;
                 reasons: z.ZodArray<z.ZodEnum<{
+                    first: "first";
                     output: "output";
                     route: "route";
                     boundary: "boundary";
-                    first: "first";
                 }>>;
             }, z.core.$strip>;
             timing: z.ZodObject<{
@@ -879,7 +886,8 @@ export declare const accountingProjection: {
                 model: string;
             } | null;
             attempt: {
-                start: number;
+                start: number | null;
+                finished: boolean;
                 route: {
                     provider: string;
                     model: string;
@@ -931,9 +939,9 @@ export declare const accountingProjection: {
                     outputTokens: number;
                     durationMs: number;
                     samples: number;
-                    reasons: ("output" | "route" | "boundary" | "first")[];
+                    reasons: ("first" | "output" | "route" | "boundary")[];
                 }[];
-                reasons: ("output" | "route" | "boundary" | "first")[];
+                reasons: ("first" | "output" | "route" | "boundary")[];
             };
             timing: {
                 llm: {

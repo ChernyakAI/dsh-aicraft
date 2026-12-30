@@ -43,7 +43,7 @@ export class NativeWorkObservation implements WorkObservation {
     excludeCallerTurn = false): Promise<{ selected: WorkActivity; others: WorkActivity }> {
     const unpublished = run.dispatch?.phase === 'registered' || run.dispatch?.phase === 'rejected'
     return this.readRoots(context, run.sessionId, new Set([...(unpublished ? [] : [run.sessionId]),
-      ...(run.callerSessionId ? [run.callerSessionId] : [])]), signal, excludeCallerTurn)
+      ...(run.executionBackend?.kind === 'spawn-in-process' && run.callerSessionId ? [run.callerSessionId] : [])]), signal, excludeCallerTurn)
   }
 
   /** Observe work owned by the actual calling conversation.

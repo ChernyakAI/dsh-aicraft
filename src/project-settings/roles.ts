@@ -3,6 +3,7 @@
  * DESCRIPTION: Save and delete shared role instructions
  */
 import { writeConfirmed } from '../dsh-integration/file-write.ts'
+import { withSourceAccess } from '../dsh-integration/source-access.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
 import { diagnosticAccepted, diagnosticOperation, diagnosticPublication, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
@@ -79,10 +80,12 @@ export async function deleteRole(
       // shortcut: DSH has no file-delete service; only explicitly host-mapped files are supported.
       const hostPath = fileURLToPath(fs.fileUrl(target))
       if (fs.processPathFromHostPath(hostPath) !== fs.processPath(target)) throw diagnosticRejection(withUiMessage(new Error('This filesystem does not support local role deletion'), ownMessage({ key: 'reasonThisFilesystemDoesNotSupportLocalRoleDeletion' })))
-      const latest = await fs.lstat(path, { cwd }, signal)
-      if (!latest || latest.type !== 'file' || latest.version !== version) throw diagnosticRejection(withUiMessage(new Error('Role changed outside the editor. Reload settings before deleting.'), ownMessage({ key: 'reasonRoleChangedOutsideTheEditorReloadSettingsBeforeDeleting' })))
-      signal.throwIfAborted()
-      await diagnosticPublication(() => unlink(hostPath), hostPath, 'unlink')
+      await withSourceAccess(fs, cwd, signal, async () => {
+        const latest = await fs.lstat(path, { cwd }, signal)
+        if (!latest || latest.type !== 'file' || latest.version !== version) throw diagnosticRejection(withUiMessage(new Error('Role changed outside the editor. Reload settings before deleting.'), ownMessage({ key: 'reasonRoleChangedOutsideTheEditorReloadSettingsBeforeDeleting' })))
+        signal.throwIfAborted()
+        await diagnosticPublication(() => unlink(hostPath), hostPath, 'unlink')
+      })
     }, { waitMs })
 
   })

@@ -2,6 +2,7 @@
  * FILE: plugin/src/work-materials/cleanup.ts
  * DESCRIPTION: Delete confirmed step outputs while preserving prompt and task records
  */
+import { withSourceAccess } from '../dsh-integration/source-access.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
 import { diagnosticOperation, diagnosticPublication, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
@@ -39,19 +40,21 @@ export async function deleteStepMaterials(
       if (await hasActiveRun(state.runs, isActive)) {
         throw diagnosticRejection(withUiMessage(new Error('Stop the task executor before deleting step artifacts'), ownMessage({ key: 'reasonStopTheTaskExecutorBeforeDeletingStepArtifacts' })))
       }
-      const path = `.aicraft/tasks/${taskId}/${stepId}`
-      const target = await targetFor(fs, cwd, path, signal)
-      const info = await fs.lstat(path, { cwd }, signal)
-      if (!info) return
-      if (info.type !== 'directory') throw diagnosticRejection(withUiMessage(new Error('Step artifacts must be a regular directory'), ownMessage({ key: 'reasonStepArtifactsMustBeARegularDirectory' })))
-      // shortcut: DSH has no deletion service; only explicitly host-mapped local files are supported.
-      const hostPath = fileURLToPath(fs.fileUrl(target))
-      if (fs.processPathFromHostPath(hostPath) !== fs.processPath(target)) throw diagnosticRejection(withUiMessage(new Error('This filesystem does not support local artifact deletion'), ownMessage({ key: 'reasonThisFilesystemDoesNotSupportLocalArtifactDeletion' })))
-      for (const name of await readdir(hostPath)) {
-        if (name === '.gitkeep' || name === 'input-prompt.md') continue
-        signal.throwIfAborted()
-        await diagnosticPublication(() => rm(join(hostPath, name), { recursive: true }), join(hostPath, name), 'rm')
-      }
+      await withSourceAccess(fs, cwd, signal, async () => {
+        const path = `.aicraft/tasks/${taskId}/${stepId}`
+        const target = await targetFor(fs, cwd, path, signal)
+        const info = await fs.lstat(path, { cwd }, signal)
+        if (!info) return
+        if (info.type !== 'directory') throw diagnosticRejection(withUiMessage(new Error('Step artifacts must be a regular directory'), ownMessage({ key: 'reasonStepArtifactsMustBeARegularDirectory' })))
+        // shortcut: DSH has no deletion service; only explicitly host-mapped local files are supported.
+        const hostPath = fileURLToPath(fs.fileUrl(target))
+        if (fs.processPathFromHostPath(hostPath) !== fs.processPath(target)) throw diagnosticRejection(withUiMessage(new Error('This filesystem does not support local artifact deletion'), ownMessage({ key: 'reasonThisFilesystemDoesNotSupportLocalArtifactDeletion' })))
+        for (const name of await readdir(hostPath)) {
+          if (name === '.gitkeep' || name === 'input-prompt.md') continue
+          signal.throwIfAborted()
+          await diagnosticPublication(() => rm(join(hostPath, name), { recursive: true }), join(hostPath, name), 'rm')
+        }
+      })
     }, { waitMs: waitMs })
 
   })

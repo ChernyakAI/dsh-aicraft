@@ -7,7 +7,7 @@ import { diagnosticRejection, diagnosticStream } from './diagnostics.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { readRuns } from '../step-execution/history.ts'
+import { readHistory } from '../step-execution/history.ts'
 import { readSavedTaskState } from '../task-management/queries.ts'
 import { artifactSummary, isKnowledgeFile, KNOWLEDGE_ROOT } from '../work-materials/artifact-files.ts'
 import type { ProjectConfig } from './config.ts'
@@ -36,6 +36,7 @@ export class ProjectWatch {
       const watches = new Map<string, { close(): Promise<void>; entries: Map<string, string> }>()
       const previousEntries = new Map<string, Map<string, string>>()
       const dirty = new Set<string>(), paths = new Set<string>(), sessions = new Map<string, SessionActivity>()
+      const completed = new Map<string, SessionActivity>()
       const nativeActivity = new Map<string, SessionActivity>()
       let initializing = true
       let knownSessions = new Set<string>(), failure: unknown, wake: (() => void) | undefined
@@ -127,13 +128,15 @@ export class ProjectWatch {
        * Resolve activity from validated task state and history, independently of the route and title.
        */
       const activities = async () => {
-        let runs: Awaited<ReturnType<typeof readRuns>> = []
+        initializing = true
+        let runs: { sessionId: string; startedAt: string; status?: string; finishedAt?: string | null }[] = []
         try {
           if (taskId !== null) {
             const info = await this.ctx.fs.lstat(`.aicraft/tasks/${taskId}/state.json`, { cwd }, signal)
             if (info) {
               await readSavedTaskState(this.ctx.fs, cwd, taskId, signal)
-              runs = await readRuns(this.ctx.fs, cwd, taskId, signal)
+              const history = await readHistory(this.ctx.fs, cwd, taskId, signal)
+              runs = history.preparation ? [...history.runs, history.preparation] : history.runs
             }
           }
         } catch {
@@ -144,12 +147,13 @@ export class ProjectWatch {
         knownSessions = new Set(runs.map(run => run.sessionId))
         return runs.map((run) => {
           const agent = this.ctx.agents.get(brandString<SessionId>(run.sessionId))
-          return nativeActivity.get(run.sessionId) ?? { id: run.sessionId, running: agent ? agent.status !== 'idle' : ['starting', 'running'].includes(run.status), revision: String(agent?.session.seq ?? run.finishedAt ?? run.startedAt) }
+          return nativeActivity.get(run.sessionId) ?? { id: run.sessionId, running: agent ? agent.status !== 'idle' : run.status === 'starting' || run.status === 'running', revision: String(agent?.session.seq ?? run.finishedAt ?? run.startedAt) }
         })
       }
       const off = this.ctx.on('session/event', (session, event) => {
         if (taskId === null || (!knownSessions.has(session.id) && !nativeActivity.has(session.id) && !(initializing && session.header.cwd === cwd)) || !['turn/start', 'turn/end'].includes(event.type)) return
         const activity = { id: session.id, running: event.type === 'turn/start', revision: String(event.seq + 1) }
+        if (!activity.running) completed.set(session.id, activity)
         nativeActivity.set(session.id, activity); sessions.set(session.id, activity); notify()
       })
       signal.addEventListener('abort', off, { once: true })
@@ -189,7 +193,12 @@ export class ProjectWatch {
             counts.push({ taskId: taskId!, stepId, count: summary.artifactCount, issue: summary.artifactIssue,
               ...(summary.artifactIssueMessage ? { issueMessage: summary.artifactIssueMessage } : {}) })
           }
-          const activity = [...sessions.values()].filter(item => knownSessions.has(item.id)); sessions.clear()
+          const activity = [...sessions.values()].filter(item => knownSessions.has(item.id)).flatMap((item) => {
+            const end = completed.get(item.id)
+            return end && item.running ? [end, item] : [item]
+          })
+          sessions.clear()
+          completed.clear()
           if (changedPaths.length || activity.length) yield { kind: 'change', paths: changedPaths, counts, sessions: activity, ...(changedPaths.some(path => path.startsWith('$git/')) ? { branch: await currentBranch(this.ctx.subprocess, cwd, this.config, signal) } : {}) }
         }
       } finally {

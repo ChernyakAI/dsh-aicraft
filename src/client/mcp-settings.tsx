@@ -6,6 +6,7 @@ import { Button, IconCloseOutlineRegular, IconPlusOutlineRegular, Menu, Modal, S
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import type { LocaleSource } from '../dsh-integration/client-locale.tsx'
 import type { McpActionResult, McpConnectionType, McpProfileAction, McpProfileActionInput, McpProfileRow, McpProfileView } from '../mcp-access/mcp-profile-data.ts'
+import { exchangeChoice, type Authorization, type TokenMode } from '../mcp-access/mcp-policy.ts'
 import type { Translator } from './messages.ts'
 import type { BundledEdtMcpSkill } from '../mcp-access/mcp-profile-data.ts'
 
@@ -14,7 +15,15 @@ interface ProfilePort {
   change(action: McpProfileAction): Promise<McpProfileView>
   skills(): Promise<BundledEdtMcpSkill[]>
 }
-type DraftFields = { revision: string; name: string; url: string; tokenMode: 'keep' | 'replace' | 'clear' }
+type DraftFields = {
+  revision: string
+  name: string
+  url: string
+  tokenMode: TokenMode | ''
+  tokenInput: 'empty' | 'entered' | 'cleared'
+  consent: boolean
+  retainOnClear: boolean
+}
 type Draft = DraftFields & ({ previous: McpProfileRow; connectionType?: never } | { previous?: never; connectionType: McpConnectionType })
 const connectionOptions = {
   'edt-mcp': { label: 'EDT-MCP', name: 'edt-mcp', url: 'http://localhost:8765/mcp' },
@@ -35,7 +44,11 @@ const rowStatus = {
   unavailable: 'mcpServerUnavailable',
   unknown: 'mcpUnknown',
 } as const
-const reasons = {
+const exchangeReasons = { redirect: 'mcpRedirect', tlsTrust: 'mcpTrust', tlsName: 'mcpTlsName' } as const
+const consentLabels = { none: 'mcpAllowNone', new: 'mcpAllowNew', saved: 'mcpAllowSaved' } as const
+/** Share the profile's own diagnostic keys with the assistant entry.*/
+export const mcpReasons = {
+  recipientRequired: 'mcpRecipient', httpDataRequired: 'mcpRequireData', httpTokenRequired: 'mcpRequireToken',
   profile: 'mcpProfileUnavailable', invalidDocument: 'mcpInvalidDocument', stale: 'mcpStale', external: 'mcpStale', mode: 'mcpEnableFirst',
   name: 'mcpInvalidName', url: 'mcpInvalidUrl', occupied: 'mcpOccupied', token: 'mcpInvalidToken',
   credentials: 'mcpCredentialsUnavailable', registration: 'mcpRegistration', cleanup: 'mcpCleanup', removalUnknown: 'mcpCleanup',
@@ -78,15 +91,14 @@ export function McpSettings({ port, locale }: { port: ProfilePort; locale: Local
     return () => { current = false }
   }, [port, skillsOpen])
 
-  /** Display only the matching action result and use the current snapshot for the next action.*/
+  /** Display only the matching action result and use the current snapshot for the next action.
+   */
   const settle = useCallback((next: McpProfileView, result: McpActionResult & { action?: ActionContext }, savingForm: boolean) => {
     setView(next)
     if (!savingForm || result.outcome !== 'rejected' || !formRef.current) setPageFeedback(result)
     if (savingForm) {
       setFormFeedback(result.outcome === 'confirmed' ? undefined : result)
-      if (result.outcome === 'rejected') return
       if (result.outcome === 'confirmed') setDraft(undefined)
-      else if (tokenField.current) tokenField.current.value = ''
     }
   }, [])
 
@@ -151,8 +163,8 @@ export function McpSettings({ port, locale }: { port: ProfilePort; locale: Local
     return () => { alive = false; clearInterval(timer) }
   }, [busy, needsRead, port, view?.revision])
 
-  /** Submit a single action and retain its outcome while separate reads reconcile uncertain results.*/
-  async function submit(action: McpProfileActionInput) {
+  /** Bind consent to one action and reconcile its outcome by ID.*/
+  async function submit(action: McpProfileActionInput, consent?: Authorization) {
     if (lock.current || reconciling || !snapshot) return
     const id = crypto.randomUUID()
     lock.current = true
@@ -165,7 +177,8 @@ export function McpSettings({ port, locale }: { port: ProfilePort; locale: Local
     const context: ActionContext = { kind: action.kind, name: action.name, enabled: action.enabled }
     let unresolved: McpActionResult & { action?: ActionContext } = { id, outcome: 'unknown', action: context }
     try {
-      const next = await port.change({ ...action, id })
+      const httpConsent = consent && { actionId: id, name: action.name!, url: action.url!, authorization: consent }
+      const next = await port.change({ ...action, id, httpConsent })
       if (request !== generation.current) return
       const result = next.actionResult?.id === id ? next.actionResult : undefined
       if (result?.outcome === 'confirmed' || result?.outcome === 'rejected') {
@@ -190,9 +203,14 @@ export function McpSettings({ port, locale }: { port: ProfilePort; locale: Local
       if (request === generation.current) setPending(undefined)
     }
     if (request !== generation.current) return
-    if (savingForm) setFormFeedback(unresolved)
-    else setPageFeedback(unresolved)
-    if (tokenField.current) tokenField.current.value = ''
+    if (savingForm) {
+      setFormFeedback(unresolved)
+      if (action.tokenMode === 'replace') {
+        // Forget the submitted secret and its grant together. Keep the user's choice to authenticate.
+        if (tokenField.current) tokenField.current.value = ''
+        setDraft(current => current && { ...current, tokenInput: 'cleared', consent: false })
+      }
+    } else setPageFeedback(unresolved)
     setReconciling({ result: unresolved, savingForm })
   }
 
@@ -201,10 +219,12 @@ export function McpSettings({ port, locale }: { port: ProfilePort; locale: Local
     if (!snapshot) return
     setChoosing(false)
     setFormFeedback(undefined)
-    const fields = { revision: snapshot.revision, tokenMode: 'keep' } as const
+    const fields = { revision: snapshot.revision, tokenMode: 'keep', consent: false, tokenInput: 'empty', retainOnClear: false } as const
     setDraft(typeof connection === 'string'
       ? { ...fields, name: '', url: '', connectionType: connection }
-      : { ...fields, name: connection.name, url: connection.url, previous: connection })
+      : { ...fields, name: connection.name, url: connection.url, previous: connection,
+        tokenMode: connection.accessIssue === 'recipientRequired' ? '' : 'keep',
+        consent: connection.httpAllowed, retainOnClear: connection.httpAllowed })
   }
 
   /** Keep the product name unchanged across interface languages.*/
@@ -212,14 +232,35 @@ export function McpSettings({ port, locale }: { port: ProfilePort; locale: Local
     return connectionOptions[type].label ?? t('mcpCustom')
   }
 
-  /** Carry a token only in the actual save, never in the displayed settings.*/
+  /** A saved recipient choice cannot follow another edit. Preserve a replacement in the password field.
+   */
+  function changeAddress(draft: Draft, url: string) {
+    const { changed } = exchangeChoice(draft.previous, url, draft.tokenMode)
+    const tokenMode = draft.tokenMode === 'replace' ? 'replace' : changed ? '' : 'keep'
+    setDraft({ ...draft, url, tokenMode, consent: false, retainOnClear: false })
+  }
+
+  /** A replacement resets its own grant without withdrawing the saved permission to clear the token.
+   */
+  function changeAuthorization(draft: Draft, tokenMode: TokenMode) {
+    const consent = tokenMode === 'clear' && (draft.consent || draft.retainOnClear)
+    setDraft({ ...draft, tokenMode, tokenInput: 'empty', consent })
+  }
+
+  const choice = draft && exchangeChoice(draft.previous, draft.url, draft.tokenMode)
+  const incomplete = !!draft && (!draft.tokenMode || (choice?.http && !draft.consent)
+    || (draft.tokenMode === 'replace' && draft.tokenInput !== 'entered'))
+
+  /** Send a new grant only for an explicit choice in this draft and this action.
+   */
   function save(event: FormEvent<HTMLFormElement>, draft: Draft) {
     event.preventDefault()
-    if (requiresNewDraft || retryWithFreshForm) return
+    if (!choice || !draft.tokenMode || incomplete || requiresNewDraft || retryWithFreshForm) return
     const token = tokenField.current?.value
-    const tokenMode = draft.previous ? draft.tokenMode : token ? 'replace' : 'keep'
+    if ((draft.tokenMode === 'replace') !== !!token) return
     void submit({ kind: 'save', revision: draft.revision, previousName: draft.previous?.name, name: draft.name,
-      connectionType: draft.connectionType, url: draft.url, tokenMode, token: tokenMode === 'replace' ? token : undefined })
+      connectionType: draft.connectionType, url: draft.url, tokenMode: draft.tokenMode, token: token || undefined },
+    choice.http && !choice.inherited && draft.consent ? choice.authorization : undefined)
   }
 
   const writable = !!snapshot && !busy && !reconciling
@@ -233,18 +274,20 @@ export function McpSettings({ port, locale }: { port: ProfilePort; locale: Local
   const retryWithFreshForm = !!draft && !reconciling && (formFeedback?.outcome === 'unknown'
     || formFeedback?.outcome === 'partial' || (formFeedback?.outcome === 'rejected' && !!snapshot && draft.revision !== snapshot.revision))
   const actionReason = reasonCode === 'operation' && feedback?.outcome === 'unknown' ? 'mcpConfirmationFailed'
-    : reasonCode && Object.hasOwn(reasons, reasonCode) ? reasons[reasonCode as keyof typeof reasons] : undefined
-  const reason = requiresNewDraft ? 'mcpStaleForm' : actionReason
+    : reasonCode && Object.hasOwn(mcpReasons, reasonCode) ? mcpReasons[reasonCode as keyof typeof mcpReasons] : undefined
+  const reason = requiresNewDraft ? 'mcpStaleForm'
+    : reasonCode === 'pending' && actionFeedback?.outcome === 'rejected' && actionFeedback.subject ? 'mcpRepairFirst'
+      : reasonCode === 'pending' && snapshot?.connections.some(row => row.repairEnable) ? undefined : actionReason
   const field = !draft ? undefined : reasonCode === 'name' || reasonCode === 'occupied' ? 'name'
     : reasonCode === 'url' || reasonCode === 'token' ? reasonCode : undefined
   const diagnostic = reason && t(reason, { name: feedback?.subject ?? '' })
   const readError = profileFailure?.reason
-  const readDiagnostic = readError && readError !== reasonCode && t(reasons[readError])
+  const readDiagnostic = readError && readError !== reasonCode && t(mcpReasons[readError])
   const action = actionFeedback?.action
   const actionLabel = action && t(action.kind === 'save' ? 'mcpActionSave' : action.kind === 'remove' ? 'mcpActionRemove'
     : action.kind === 'mode' ? action.enabled ? 'mcpActionModeOn' : 'mcpActionModeOff'
-      : action.kind === 'preset' ? 'mcpPreset'
-        : action.enabled ? 'mcpActionToggleOn' : 'mcpActionToggleOff', { name: action.name ?? '' })
+      : action.enabled ? 'mcpActionToggleOn' : 'mcpActionToggleOff',
+  { name: action.kind === 'preset' ? `“${t('mcpPreset')}”` : action.name ?? '' })
   const status = feedback?.outcome === 'confirmed' && profileFailure ? 'mcpConfirmed'
     : actionFeedback?.deliveryRefused ? 'mcpDeliveryRefused'
       : feedback?.outcome === 'partial' ? 'mcpPartial'
@@ -284,6 +327,11 @@ export function McpSettings({ port, locale }: { port: ProfilePort; locale: Local
       .aicraft-mcp legend, .aicraft-mcp label { padding: 0 4px; }
       .aicraft-mcp form label { display: grid; gap: 4px; }
       .aicraft-mcp fieldset { display: grid; gap: 8px; max-width: 460px; margin: 12px 0; padding: 12px; }
+      .aicraft-mcp form .aicraft-mcp-consent { grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; }
+      .aicraft-mcp .aicraft-mcp-consent input { margin-top: 3px; padding: 0; }
+      .aicraft-mcp .aicraft-mcp-warning { padding: 8px 10px; overflow-wrap: anywhere;
+        border-inline-start: 3px solid var(--dsw-alias-state-warn-primary);
+        background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent); }
       .aicraft-mcp-list { display: flex; flex-direction: column; gap: 8px; list-style: none; margin: 12px 0 0; padding: 0; }
       .aicraft-mcp-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 24px; }
       .aicraft-mcp-row-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px;
@@ -433,26 +481,50 @@ export function McpSettings({ port, locale }: { port: ProfilePort; locale: Local
         <label>{t('mcpUrl')}<input value={draft.url} required aria-invalid={field === 'url'}
           placeholder={placeholders?.url}
           aria-describedby={field === 'url' ? fieldErrorId : undefined}
-          onChange={event => setDraft({ ...draft, url: event.currentTarget.value })} /></label>
+          onChange={event => changeAddress(draft, event.currentTarget.value)} /></label>
         {field === 'url' && <p id={fieldErrorId} role="alert" className="aicraft-mcp-error">{diagnostic}</p>}
         {draft.previous && <label>{t(draft.previous.hasToken ? 'mcpHasToken' : 'mcpNoToken')}
-          <select value={draft.tokenMode} onChange={event => setDraft({
-            ...draft, tokenMode: event.currentTarget.value as Draft['tokenMode'],
-          })}>
-            <option value="keep">{t('mcpKeepToken')}</option>
-            <option value="replace">{t('mcpReplaceToken')}</option>
-            <option value="clear">{t('mcpClearToken')}</option>
+          <select value={draft.tokenMode} required
+            onChange={event => changeAuthorization(draft, event.currentTarget.value as TokenMode)}>
+            {choice?.changed ? <>
+              <option value="" disabled>{t('mcpChoose')}</option>
+              <option value="useSaved">{t('mcpUseSaved')}</option>
+            </> : <option value="keep">{t(draft.previous.hasToken ? 'mcpKeepToken' : 'mcpNoToken')}</option>}
+            <option value="replace">{t(choice?.changed ? 'mcpNewToken' : 'mcpReplaceToken')}</option>
+            <option value="clear">{t(choice?.changed ? 'mcpWithout' : 'mcpClearToken')}</option>
           </select>
         </label>}
         {(!draft.previous || draft.tokenMode === 'replace') && <label>{t('mcpToken')}
           <input type="password" ref={tokenField} autoComplete="new-password"
+            onChange={(event) => {
+              const entered = !!event.currentTarget.value
+              setDraft({ ...draft, tokenInput: entered ? 'entered' : 'empty', tokenMode: draft.previous || entered ? 'replace' : 'keep',
+                consent: !entered && draft.consent })
+            }}
             required={draft.tokenMode === 'replace'} aria-invalid={field === 'token'}
             aria-describedby={field === 'token' ? fieldErrorId : undefined} />
         </label>}
         {field === 'token' && <p id={fieldErrorId} role="alert" className="aicraft-mcp-error">{diagnostic}</p>}
+        {draft.tokenInput === 'cleared' && writable && !requiresNewDraft && !retryWithFreshForm && <div>
+          <p>{t('mcpReenterToken')}</p>
+          {!draft.previous && <button type="button" onClick={() => changeAuthorization(draft, 'keep')}>{t('mcpWithout')}</button>}
+        </div>}
+        {choice?.http && draft.tokenMode && draft.tokenInput !== 'cleared' && <div className="aicraft-mcp-warning">
+          <p>{t('mcpHttpRisk')} {choice.authorization !== 'none' && t('mcpTokenRisk')}</p>
+          <p>{draft.url}</p>
+          <label className="aicraft-mcp-consent">
+            <input type="checkbox" checked={draft.consent}
+              onChange={(event) => {
+                const consent = event.currentTarget.checked
+                // Checking a replacement leaves the saved grant intact. Explicitly unchecking withdraws it for this draft.
+                setDraft({ ...draft, consent, retainOnClear: consent && (draft.retainOnClear || choice.inherited) })
+              }} />
+            {t(consentLabels[choice.authorization])}
+          </label>
+        </div>}
       </fieldset>
       <div className="aicraft-mcp-actions">
-        <button type="submit" disabled={!writable || requiresNewDraft || retryWithFreshForm}>{t('save')}</button>
+        <button type="submit" disabled={!writable || incomplete || requiresNewDraft || retryWithFreshForm}>{t('save')}</button>
         <button type="button" disabled={busy} onClick={() => { setFormFeedback(undefined); setDraft(undefined) }}>{t('cancel')}</button>
       </div>
     </form>}
@@ -460,7 +532,10 @@ export function McpSettings({ port, locale }: { port: ProfilePort; locale: Local
       <ul className="aicraft-mcp-list">
         {snapshot.connections.map((row) => {
           const applying = pending?.kind === 'toggle' && pending.name === row.name
-          const statusText = t(applying ? 'mcpSaving' : rowStatus[row.status])
+          const blocked = row.status === 'unavailable' && row.accessIssue
+          const statusText = t(applying ? 'mcpSaving' : blocked ? 'mcpBlocked' : rowStatus[row.status])
+          const editing = draft?.previous?.name === row.name
+          const explained = !draft && action?.name === row.name && reasonCode === row.accessIssue
           return <li className="aicraft-mcp-row" key={row.name} aria-busy={applying || undefined}>
             <Switch checked={row.enabled} disabled={!canAdd} label={t('mcpEnabled', { name: row.name })}
               onChange={(enabled) => { void submit({ kind: 'toggle', revision: snapshot.revision, name: row.name, enabled }) }} />
@@ -477,6 +552,9 @@ export function McpSettings({ port, locale }: { port: ProfilePort; locale: Local
                   <span className="aicraft-mcp-row-address">{row.url}</span>
                 </Tooltip>
                 <span className="aicraft-mcp-row-type">{t('mcpConnectionType', { type: typeLabel(row.connectionType) })}</span>
+                {row.repairEnable && !editing && <p className="aicraft-mcp-warning">{t('mcpRepair')}</p>}
+                {row.accessIssue && !editing && !explained && <p className="aicraft-mcp-warning">{t(mcpReasons[row.accessIssue])}</p>}
+                {row.exchangeIssue && <p className="aicraft-mcp-error">{t(exchangeReasons[row.exchangeIssue])}</p>}
                 {row.presetNameConflict && <p>{t('mcpPresetNameConflict')}</p>}
               </div>
               <div className="aicraft-mcp-row-actions">

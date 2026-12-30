@@ -79,8 +79,11 @@ export interface StatisticsAggregate extends StatisticsTotals {
     incomplete: string[];
     incompleteMessages?: UiMessage[];
 }
-export interface StatisticsChat extends StatisticsAggregate {
+/** Distinguish the preparation group without inventing a stage or run.
+ */
+export type StatisticsChat = StatisticsAggregate & {
     sessionId: string;
+} & ({
     run: {
         id: string;
         stepId: string;
@@ -89,7 +92,12 @@ export interface StatisticsChat extends StatisticsAggregate {
         status: RunView['status'];
         model: RunModel;
     };
-}
+} | {
+    preparation: {
+        startedAt: string;
+        model: RunModel;
+    };
+});
 /** Read-only derived statistics; unknown measurements never imply a confirmed zero. */
 export interface ExecutionStatistics extends StatisticsAggregate {
     pricingGeneration: number;

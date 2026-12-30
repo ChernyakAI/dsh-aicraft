@@ -3,66 +3,58 @@
  * DESCRIPTION: Select registered projects and saved tasks
  */
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import { IconCheckCircleOutlineRegular,IconCheckOutlineRegular,IconChevronDownOutlineRegular,IconListPenOutlineRegular,IconStopFillRegular,Menu,Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { IconCheckCircleOutlineRegular,IconCheckOutlineRegular,IconChevronDownOutlineRegular,IconListPenOutlineRegular,IconStopFillRegular,Menu,MenuItemButton,Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ProjectPresence,TaskView } from 'dsh-aicraft/types'
 import { useState,type ReactNode } from 'react'
 
-/** Use DSH's standard menu so project entries can carry the sidebar icon. */
-export function ProjectPicker({ projects, presence, selectedId, busy, t, select }: {
+/** Use DSH's standard menu so project entries can carry the sidebar icon.
+ */
+export function ProjectPicker({ projects, presence, selectedId, disabled, t, select }: {
   projects: readonly WorkspaceView[]
-  presence: ProjectPresence[]
+  presence: readonly Readonly<ProjectPresence>[]
   selectedId: string
-  busy: boolean
+  disabled: boolean
   t: PropsLocale<'aicraft'>['t']
   select(id: string): void
 }): ReactNode {
   const [open, setOpen] = useState(false)
   const selected = projects.find(project => project.workspaceId === selectedId)
   const hasProject = (id: string): boolean => presence.some(item => item.workspaceId === id && item.hasAicraft)
-  return <div style={{ flex: '0 1 300px', minWidth: 0 }}>
-    <div style={{ display: 'grid' }}>
-      <Menu listClassName="aicraft-text-surface" open={open && !busy} portal autoFocus selection="fill" selectedId={selectedId} onClose={() => setOpen(false)}
+  return <div className="aicraft-ui-picker">
+    <div className="aicraft-ui-picker-grid">
+      <Menu listClassName="aicraft-text-surface" open={open && !disabled} portal autoFocus selection="fill" selectedId={selectedId} onClose={() => setOpen(false)}
         onSelect={(id) => { select(id); setOpen(false) }}
         items={[{ id: '', label: t('chooseProject'), icon: selectedId === '' ? <IconCheckOutlineRegular size={14} /> : <span /> }, ...projects.map(project => ({
           id: project.workspaceId,
           icon: selectedId === project.workspaceId ? <IconCheckOutlineRegular size={14} /> : <span />,
-          label: <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{project.title}</span>
+          label: <span className="aicraft-ui-choice">
+            <span className="aicraft-ui-choice-text aicraft-ui-ellipsis">{project.title}</span>
             {hasProject(project.workspaceId) && <AicraftIcon size={18} />}
           </span>,
         }))]}
-        anchor={<button id="aicraft-project" type="button" disabled={busy} aria-label={t('project')} aria-haspopup="menu" aria-expanded={open && !busy}
-          onClick={() => setOpen(value => !value)} style={{ width: '100%', height: 40, boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: 8, padding: '0 10px', borderRadius: 7, border: '1px solid var(--aicraft-border, #8090a060)', color: 'inherit', background: 'transparent', textAlign: 'left' }}>
-          <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selected?.title ?? t('chooseProject')}</span>
+        anchor={<button id="aicraft-project" type="button" disabled={disabled} aria-label={t('project')} aria-haspopup="menu" aria-expanded={open && !disabled}
+          onClick={() => setOpen(value => !value)} className="aicraft-ui-picker-button aicraft-ui-bordered">
+          <span className="aicraft-ui-choice-text aicraft-ui-ellipsis aicraft-ui-single-line">{selected?.title ?? t('chooseProject')}</span>
           {selected && hasProject(selected.workspaceId) && <AicraftIcon size={18} />}
           <IconChevronDownOutlineRegular size={16} />
         </button>} />
     </div>
   </div>
 }
-/** Size the scrolling viewport and rows of the portal menu.
- */
-export const taskMenuStyles = `
-.aicraft-task-menu > [role="presentation"] {
-  max-height: 260px;
-  overflow-y: auto;
-}
-.aicraft-task-menu [role="menuitem"] {
-  height: 52px;
-  box-sizing: border-box;
-}
-`
 
-/** Browse task history without changing the project's open task. */
-export function TaskPicker({ tasks, selectedId, busy, t, select, create, canCreate }: {
+/** Keep both creation actions in the menu's keyboard order above the scrolling task history.
+ */
+export function TaskPicker({ tasks, selectedId, disabled, t, select, create, canCreate, assist, canAssist }: {
   tasks: TaskView[]
   selectedId: string
-  busy: boolean
+  disabled: boolean
   t: PropsLocale<'aicraft'>['t']
   select(id: string): void
   create(): void
   canCreate: boolean
+  assist(): void
+  canAssist: boolean
 }): ReactNode {
   const [open, setOpen] = useState(false)
   const selected = tasks.find(task => task.id === selectedId)
@@ -70,31 +62,44 @@ export function TaskPicker({ tasks, selectedId, busy, t, select, create, canCrea
     const Icon = { open: IconListPenOutlineRegular, completed: IconCheckCircleOutlineRegular, cancelled: IconStopFillRegular }[status]
     return <Tooltip label={t(status === 'open' ? 'openTask' : status)} portal>
       <span role="img" aria-label={t(status === 'open' ? 'openTask' : status)} data-task-status={status}
-        style={{ display: 'inline-flex', flexShrink: 0, opacity: status === 'cancelled' ? 0.65 : 0.85, color: { open: 'var(--dsw-alias-link, #3b82f6)', completed: 'var(--aicraft-success, #22a06b)', cancelled: 'inherit' }[status] }}>
+        className="aicraft-ui-task-status" style={{ opacity: status === 'cancelled' ? 0.65 : 0.85, color: { open: 'var(--dsw-alias-link, #3b82f6)', completed: 'var(--aicraft-success, #22a06b)', cancelled: 'inherit' }[status] }}>
         <Icon size={16} />
       </span>
     </Tooltip>
   }
-  return <div style={{ flex: '0 1 300px', minWidth: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' }}>
-    <Menu open={open && !busy} listClassName="aicraft-task-menu aicraft-text-surface" portal autoFocus selection="fill" selectedId={selectedId} onClose={() => setOpen(false)}
-      onSelect={(id) => { if (id === ':create') create(); else select(id); setOpen(false) }}
-      items={[...tasks.map(task => ({
-        id: task.id,
-        icon: task.id === selectedId ? <IconCheckOutlineRegular size={14} /> : <span />,
-        label: <span style={{ display: 'flex', alignItems: 'center', gap: 8, maxWidth: 360 }}>
-          <span style={{ flex: 1, minWidth: 0 }}>
-            <span title={task.title} style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{task.title}</span>
-            {task.updatedAt && <span style={{ display: 'block', fontSize: 11, opacity: 0.65 }}>{new Date(task.updatedAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</span>}
-          </span>
-          {statusIcon(task.status)}
-        </span>,
-      })), { type: 'separator', id: ':create-separator' }, { id: ':create', label: t('create'), disabled: !canCreate }]}
-      anchor={<button type="button" disabled={busy || tasks.length === 0} aria-label={t('taskPicker')} aria-haspopup="menu" aria-expanded={open && !busy}
-        onClick={() => setOpen(value => !value)} style={{ width: '100%', minWidth: 0, height: 40, boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: 8, padding: '0 10px', borderRadius: 7, border: '1px solid var(--aicraft-border, #8090a060)', color: 'inherit', background: 'transparent', textAlign: 'left' }}>
-        <span title={selected?.title} style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{selected?.title ?? t('chooseTask')}</span>
+  return <div className="aicraft-ui-picker aicraft-ui-picker-grid aicraft-ui-task-grid">
+    <Menu open={open && !disabled} listClassName="aicraft-task-menu aicraft-text-surface" portal autoFocus selection="fill" selectedId={selectedId} onClose={() => setOpen(false)}
+      anchor={<button type="button" disabled={disabled} aria-label={t('taskPicker')} aria-haspopup="menu" aria-expanded={open && !disabled}
+        onClick={() => setOpen(value => !value)} className="aicraft-ui-picker-button aicraft-ui-bordered aicraft-ui-task-button">
+        <span title={selected?.title} className="aicraft-ui-choice-text aicraft-ui-ellipsis aicraft-ui-single-line">{selected?.title ?? t('chooseTask')}</span>
         {selected && statusIcon(selected.status)}
         <IconChevronDownOutlineRegular size={16} />
-      </button>} />
+      </button>}>
+      <div className="aicraft-task-entry">
+        <button type="button" role="menuitem" className="aicraft-ui-bordered" disabled={!canCreate}
+          onClick={() => { setOpen(false); create() }}>{t('create')}</button>
+        <Tooltip label={t('assistantHint')} portal>
+          <button type="button" role="menuitem" className="aicraft-ui-bordered" aria-label={t('assistant')} disabled={!canAssist}
+            onClick={() => { setOpen(false); assist() }}>
+            <AicraftIcon size={18} />
+          </button>
+        </Tooltip>
+      </div>
+      {tasks.length > 0 && <div className="aicraft-task-list">
+        <div role="separator" className="aicraft-ui-selection-divider"/>
+        {tasks.map(task => <MenuItemButton key={task.id} current={task.id === selectedId}
+          icon={task.id === selectedId ? <IconCheckOutlineRegular size={14} /> : <span />}
+          onSelect={() => { select(task.id); setOpen(false) }}>
+          <span className="aicraft-ui-choice aicraft-ui-task-choice">
+            <span className="aicraft-ui-choice-text">
+              <span title={task.title} className="aicraft-ui-task-title aicraft-ui-ellipsis aicraft-ui-single-line">{task.title}</span>
+              {task.updatedAt && <span className="aicraft-ui-task-date">{new Date(task.updatedAt).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })}</span>}
+            </span>
+            {statusIcon(task.status)}
+          </span>
+        </MenuItemButton>)}
+      </div>}
+    </Menu>
   </div>
 }
 /**

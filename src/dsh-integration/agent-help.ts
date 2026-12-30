@@ -14,7 +14,7 @@ export const operationStatusDescription = 'operationStatus is the command result
 /**
  * Preserve the accepted shared result guidance in the help response.
  */
-export const agentResultNotes = 'operationStatus describes the command result, not the task, stage, or executor state. The result envelope uses operationStatus=confirmed for an established result, operationStatus=rejected for a known refusal, and operationStatus=unknown only when available evidence cannot establish the outcome. The plugin performs the checks available to it before replying. Errors retain a concrete reason; an unknown outcome may include the last confirmed state, which is not a claim about current state. Do not automatically repeat an uncertain change. No verification instruction or separate verification mode is returned. Use native DSH tools for messages, interruptions, and access to task materials and knowledge files. Obtain plugin-owned task state and configuration through AICraft, not by reading its service files directly.'
+export const agentResultNotes = 'operationStatus describes the command result, not the task, stage, or executor state. The result envelope uses operationStatus=confirmed for an established result, operationStatus=rejected for a known refusal, and operationStatus=unknown only when available evidence cannot establish the outcome. The plugin performs the checks available to it before replying. Errors retain a concrete reason; an unknown outcome may include the last confirmed state, which is not a claim about current state. Do not automatically repeat an uncertain change. No verification instruction or separate verification mode is returned. Use native DSH tools for messages, interruptions, and access to task materials and knowledge files. Use AICraft commands for task state, process definitions, run history and plugin configuration. Do not read the underlying service files directly. For startup checks, the task creation assistant may use native DSH tools to read the project’s Markdown files containing the shared rules, the task request template and the role instructions for the selected process.'
 
 /**
  * Format only the supported flat parameter shapes, refusing a misleading signature.
@@ -34,7 +34,7 @@ function parameterType(schema: unknown): string {
       || node.enum.some(value => typeof value !== 'string')) throw new Error('Unsupported AICraft parameter enum')
     return node.enum.map(value => JSON.stringify(value)).join(' | ')
   }
-  if (node.type === 'string' || node.type === 'null') return node.type
+  if (node.type === 'string' || node.type === 'null' || node.type === 'boolean') return node.type
   throw new Error('Unsupported AICraft parameter shape; a trustworthy signature cannot be produced')
 }
 
@@ -77,7 +77,9 @@ export function compactAgentResult<T>(result: OperationResult<T>, project: (valu
       : { operationStatus: result.operationStatus, value })
   }
   const problem = { code: result.problem.code, message: result.problem.message,
-    correlationId: result.problem.correlationId, ...(result.problem.cause === undefined ? {} : { cause: result.problem.cause }) }
+    correlationId: result.problem.correlationId,
+    ...(result.problem.cause === undefined || result.problem.message.includes(result.problem.cause)
+      ? {} : { cause: result.problem.cause }) }
   if (result.operationStatus === 'rejected') return JSON.stringify({ operationStatus: result.operationStatus, problem })
   const state = result.lastConfirmedState
   if (state === undefined) return JSON.stringify({ operationStatus: result.operationStatus, problem })

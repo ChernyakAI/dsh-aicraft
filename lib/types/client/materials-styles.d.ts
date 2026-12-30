@@ -1,0 +1,5 @@
+/**
+ * FILE: plugin/src/client/materials-styles.ts
+ * DESCRIPTION: Style material groups, stage actions and truncated file names
+ */
+export declare const materialsStyles = "\n.aicraft-ui-materials { min-width: 0; margin-top: 16px; }\n.aicraft-ui-materials-group { border-bottom: 1px solid var(--aicraft-border-subtle, #8090a030); padding: 10px 0; }\n.aicraft-ui-materials-title { cursor: pointer; font-size: var(--aicraft-body-size); font-weight: 500; }\n.aicraft-ui-materials-count { opacity: 0.55; }\n.aicraft-ui-materials-actions { display: flex; justify-content: flex-end; margin-top: 8px; }\n.aicraft-ui-materials-empty { font-size: var(--aicraft-caption-size); opacity: 0.65; }\n.aicraft-ui-materials-list { list-style: none; margin: 8px 0 0; padding: 0; }\nbutton.aicraft-ui-materials-file { width: 100%; min-width: 0; justify-content: flex-start; font-size: var(--aicraft-body-size); }\n.aicraft-ui-materials-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n";

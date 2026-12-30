@@ -2,6 +2,7 @@
  * FILE: plugin/src/dsh-integration/diagnostics.ts
  * DESCRIPTION: Carry operation context and publish diagnostic facts without changing business outcomes
  */
+import { OperationRefusal } from '../operation-problem.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash, randomUUID } from 'node:crypto'
 import type { DiagnosticContext, DiagnosticEvent, DiagnosticSource } from './types.ts'
@@ -99,15 +100,36 @@ export function diagnosticFailure(error: unknown, seen = new WeakSet<object>()):
   seen.add(error)
   return { name: error.name, message: error.message, stack: error.stack,
     ...('code' in error && typeof error.code === 'string' ? { code: error.code } : {}),
-    ...(error.cause === undefined ? {} : { cause: diagnosticFailure(error.cause, seen) }) }
+    ...(error.cause === undefined ? {} : { cause: diagnosticFailure(error.cause, seen) }),
+    ...(error instanceof AggregateError ? { errors: error.errors.map(item => diagnosticFailure(item, seen)) } : {}) }
 }
 
 function finishError(error: unknown): void {
   const code = (error as { code?: string })?.code
   const cancelled = (error as Error)?.name === 'AbortError' || code === 'FS_ABORTED'
-  const rejected = typeof error === 'object' && error !== null && (rejectedErrors.has(error)
+  const rejected = typeof error === 'object' && error !== null && (error instanceof OperationRefusal || rejectedErrors.has(error)
     || (error as Error).name === 'ZodError' || ['FS_STALE_VERSION', 'FS_NOT_OBSERVED', 'FS_NOT_TEXT', 'FS_TOO_LARGE'].includes(code ?? ''))
   diagnosticEvent(cancelled ? 'operation.cancelled' : rejected ? 'operation.rejected' : 'operation.failed', { error: diagnosticFailure(error) })
+}
+
+/** Observe synchronous admission before handing work to a separately observed operation or stream.
+ * Keep the original throw and do not yield between checking the address and invoking the owner.
+ */
+export function diagnosticAdmission<T>(source: DiagnosticSource, identity: Partial<DiagnosticContext>, check: () => T): T {
+  const parent = storage.getStore()
+  if (!parent && !observers.size) return check()
+  return diagnosticContext({ ...identity, source, operationId: randomUUID(), parentOperationId: parent?.operationId }, () => {
+    diagnosticEvent('operation.started', { phase: 'admission' })
+    try {
+      const result = check()
+      diagnosticAccepted({ workspaceId: identity.workspaceId })
+      diagnosticEvent('operation.completed', { phase: 'admission' })
+      return result
+    } catch (error) {
+      try { finishError(error) } catch { /* Preserve the original admission error. */ }
+      throw error
+    }
+  })
 }
 
 /**
@@ -135,6 +157,26 @@ export async function diagnosticOperation<T>(
   })
 }
 // END_METHOD_diagnosticOperation
+
+/**
+ * Register the initial-outcome continuation before the launch returns and retain its originating identity.
+ * The continuation is separate from the operations that execute inside it.
+ */
+export function diagnosticRunSettlement(
+  source: DiagnosticSource, identity: Partial<DiagnosticContext>, messageId: string | null,
+  execute: () => Promise<'completed' | 'cancelled'>,
+): Promise<void> {
+  return diagnosticContext({ ...identity, source }, async () => {
+    diagnosticEvent('run.settlement-registered', { messageId })
+    try {
+      const outcome = await execute()
+      diagnosticEvent('run.settlement-finished', { messageId, outcome })
+    } catch (error) {
+      diagnosticEvent('run.settlement-finished', { messageId, outcome: 'failed', error: diagnosticFailure(error) })
+      throw error
+    }
+  })
+}
 
 /**
  * START_METHOD_diagnosticStream

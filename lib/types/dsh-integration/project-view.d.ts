@@ -12,7 +12,7 @@ import type { ProjectView, TaskSnapshot } from './types.ts';
  * @param signal - Caller cancellation.
  * @returns Project readiness and task state.
  */
-export declare function readProject(fs: FileSystem, subprocess: Subprocess, cwd: string, config: ProjectConfig, signal: AbortSignal): Promise<ProjectView>;
+export declare function readProject(fs: FileSystem, subprocess: Subprocess, cwd: string, config: ProjectConfig, signal: AbortSignal, purpose?: 'creation'): Promise<ProjectView>;
 /**
  * Add history and material counts, projecting owner-reported issues to the panel's text format.
  */

@@ -6,6 +6,8 @@ import { ownMessage, withUiMessage } from '../ui-message.ts'
 import { diagnosticEvent, diagnosticPublication, diagnosticOperation, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { writeProjectText } from '../dsh-integration/file-write.ts'
+import { withSourceAccess, type SourceAccess } from '../dsh-integration/source-access.ts'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import type { FsVersion } from '@deepseek-ai/dsh-fs'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
@@ -13,7 +15,8 @@ import type { } from '@deepseek-ai/dsh-session-query'
 import type { } from '@deepseek-ai/dsh-subagent'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { readRuns } from '../step-execution/history.ts'
+import { conversations } from '../step-execution/domain/conversations.ts'
+import { readHistory } from '../step-execution/history.ts'
 import { readTaskState } from '../task-management/queries.ts'
 import type { ExecutionStatistics } from '../types.ts'
 import { readMaterial,targetFor } from '../work-materials/materials.ts'
@@ -118,21 +121,24 @@ export class StatisticsController {
   private async tracking(cwd:string,update?:(value:Tracking)=>void):Promise<Tracking>{
     return diagnosticOperation({ path: 'src/execution-accounting/statistics.ts' }, { projectPath: cwd }, async () => {
       const path='.aicraft/accounting.json',signal=new AbortController().signal
-      const read=async()=>{
+      const read=async(owner?: SourceAccess)=>{
         const info=await this.ctx.fs.lstat(path,{ cwd })
         if(!info)return { value:{ version:1,sessions:[] } as Tracking,version:null }
-        const doc=await readMaterial(this.ctx.fs,cwd,path,new AbortController().signal)
+        const doc=await readMaterial(this.ctx.fs,cwd,path,signal,undefined,owner)
         return { value:trackingSchema.parse(JSON.parse(doc.text)),version:doc.version }
       }
       if(!update)return (await read()).value
       await targetFor(this.ctx.fs,cwd,path,signal)
-      return withFileLock(join(cwd,path),async()=>{
+      // Acquiring and releasing the accounting lock also changes the .aicraft directory version.
+      return withSourceAccess(this.ctx.fs,cwd,signal,owner=>withFileLock(join(cwd,path),async()=>{
         const target=await targetFor(this.ctx.fs,cwd,path,signal)
-        const { value,version }=await read()
+        const { value,version }=await read(owner)
         update(value)
-        await diagnosticPublication(() => this.ctx.fs.writeText(target,JSON.stringify(value,null,2)+'\n',version===null?{ kind:'createIfAbsent' }:{ kind:'replaceIfVersion',version:version as FsVersion },undefined,{ mode:'workspace-write',workspaceRoot:cwd }), target, 'writeText')
+        await diagnosticPublication(() => writeProjectText(this.ctx.fs, target,JSON.stringify(value,null,2)+'\n',
+          version===null?{ kind:'createIfAbsent' }:{ kind:'replaceIfVersion',version:version as FsVersion },undefined,
+          { mode:'workspace-write',workspaceRoot:cwd },owner), target, 'writeText')
         return value
-      },{ waitMs:this.lockWaitMs })
+      },{ waitMs:this.lockWaitMs }))
 
     })
   }
@@ -172,12 +178,12 @@ export class StatisticsController {
       const currentCost = () => wantsCost && generation === this.costGeneration && this.costReady
       if(!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(taskId))throw diagnosticRejection(withUiMessage(new Error('Invalid task identifier'), ownMessage({ key: 'reasonInvalidTaskIdentifier' })))
       await readTaskState(this.ctx.fs,cwd,taskId,signal)
-      const task={ runs:await readRuns(this.ctx.fs,cwd,taskId,signal) }
-      const ordered=task.runs.map((run,index)=>({ run,number:index+1 }))
-        .filter(({ run })=>sessionId===null||run.sessionId===sessionId)
-        .sort((a,b)=>Date.parse(b.run.startedAt)-Date.parse(a.run.startedAt)||b.number-a.number)
-      const selected=ordered.filter((item,index)=>ordered.findIndex(other=>other.run.sessionId===item.run.sessionId)===index)
-      const roots=selected.map(({ run })=>run.sessionId)
+      const { runs, preparation, preparationIssue } = await readHistory(this.ctx.fs, cwd, taskId, signal)
+      if (preparationIssue && !runs.length) throw diagnosticRejection(preparationIssue)
+      const ordered = conversations(runs, preparation).filter(item => sessionId === null || item.sessionId === sessionId)
+      const selected = ordered.filter((item, index) => ordered.findIndex(other => other.sessionId === item.sessionId) === index)
+      const roots = selected.map(item => item.sessionId)
+      const fromPreparation = new Set(preparation ? [preparation.sessionId] : [])
       if(sessionId!==null&&!roots.includes(sessionId))throw diagnosticRejection(withUiMessage(new Error('The session does not belong to this task'), ownMessage({ key: 'reasonTheSessionDoesNotBelongToThisTask' })))
       let tracking:Tracking={ version:1,sessions:[] }
       let trackingUnavailable=false
@@ -196,15 +202,19 @@ export class StatisticsController {
         const children=new Map<string,{ local:boolean }>()
         if(!packet)value.reasons.push({ key:'reasonSomeSessionStatisticsAreUnavailable' })
         else{
-          if(!packet.state.tracked&&!saved)value.reasons.push({ key:'reasonEarlierSubagentUsageMayBeMissing' })
+          if(!fromPreparation.has(id)&&!packet.state.tracked&&!saved)value.reasons.push({ key:'reasonEarlierSubagentUsageMayBeMissing' })
           if(trackingUnavailable)value.reasons.push({ key:'reasonDelegationAccountingMetadataIsUnavailable' })
           for(const child of packet.state.children)children.set(child.id,{ local:child.local })
           if(!Array.isArray(packet.catalog))value.reasons.push({ key:'reasonSubagentDiscoveryIsUnavailable' })
-          else for(const item of packet.catalog){const child=record(item);if(typeof child.id==='string'&&!children.has(child.id))children.set(child.id,{ local:true })}
+          else for(const item of packet.catalog){const child=record(item);if(typeof child.id==='string'&&!children.has(child.id))children.set(child.id,{ local:child.mode!=='external' })}
         }
         for(const child of saved?.children??[])children.set(child.id,{ local:child.local })
         for(const [child,info] of children){
-          if(info.local){value.children.push(child);stack.push(child)}
+          if (info.local) {
+            if (fromPreparation.has(id)) fromPreparation.add(child)
+            value.children.push(child)
+            stack.push(child)
+          }
           else value.reasons.push({ key:'reasonExternalSubagentUsageIsUnavailable' })
         }
       }
@@ -216,10 +226,22 @@ export class StatisticsController {
       const now=Date.now()
       const costState = currentCost() ? 'enabled' : includeCost && this.costEnabled ? 'unavailable' : 'disabled'
       const aggregate=aggregateStatistics(new Set(values.keys()),new Set(roots),values,now,costState)
-      return { ...aggregate,pricingGeneration:this.costGeneration,chats:sessionId!==null?[]:selected.map(({ run,number })=>({
-        sessionId:run.sessionId,run:{ id:run.id,stepId:run.stepId,number,startedAt:run.startedAt,status:run.status,model:run.model },
-        ...aggregateStatistics(reachable(run.sessionId),new Set([run.sessionId]),values,now,costState),
-      })) }
+      if (preparationIssue && sessionId === null) {
+        aggregate.coverageIncomplete = true
+        aggregate.incomplete.push(preparationIssue.message)
+        aggregate.incompleteMessages!.push(preparationIssue.uiMessage)
+        for (const row of aggregate.models) {
+          if (row.generationSpeed.availability === 'complete') row.generationSpeed.availability = 'partial'
+          row.generationSpeed.reasons.push(preparationIssue.uiMessage)
+        }
+      }
+      return { ...aggregate, pricingGeneration: this.costGeneration, chats: sessionId !== null ? [] : selected.map((item) => {
+        const { sessionId, startedAt } = item
+        const group = aggregateStatistics(reachable(sessionId), new Set([sessionId]), values, now, costState)
+        if ('preparation' in item) return { ...group, sessionId, preparation: { startedAt, model: item.preparation.model } }
+        const { run, number } = item
+        return { ...group, sessionId, run: { id: run.id, stepId: run.stepId, number, startedAt, status: run.status, model: run.model } }
+      }) }
 
     })
   }

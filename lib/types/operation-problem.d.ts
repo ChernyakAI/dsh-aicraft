@@ -12,3 +12,8 @@ export declare class OperationRefusal extends Error {
 export declare function operationProblem(context: {
     callId: string;
 }, error: unknown): OperationProblem;
+/** Keep the operation owner's code and distinguish file access denial from an unavailable dependency.
+ */
+export declare function creationFailureReason(error: unknown, path?: string): OperationRefusal & {
+    uiMessage: import("./ui-message.ts").UiMessage;
+};

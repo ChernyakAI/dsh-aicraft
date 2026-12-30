@@ -2,10 +2,11 @@
  * FILE: plugin/src/dsh-integration/types.ts
  * DESCRIPTION: Expose the owner-defined data contracts
  */
+import type { OperationProblem } from '../operation-types.ts';
 import type { UiMessage } from '../ui-message.ts';
 import type { StepData, TaskData } from '../task-management/types.ts';
 import type { ProcessView } from '../project-settings/types.ts';
-import type { OperationResult, RunView } from '../step-execution/types.ts';
+import type { OperationResult, RunView, TaskPreparation } from '../step-execution/types.ts';
 /**
  * A process step with its material projection for the panel.
  */
@@ -20,6 +21,8 @@ export interface StepView extends StepData {
 export interface TaskView extends Omit<TaskData, 'steps'> {
     steps: StepView[];
     runs: RunView[] | null;
+    preparation: TaskPreparation | null;
+    preparationIssue?: UiMessage;
 }
 /**
  * Complete framework help for the actual calling agent, independent of task state.
@@ -49,6 +52,7 @@ export interface TaskSnapshot {
  */
 export interface ProjectPresence {
     workspaceId: string;
+    remote?: boolean;
     hasAicraft: boolean;
 }
 /**
@@ -148,6 +152,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
         'aicraft/task-not-created': {
             taskIdentifier: string;
             outcome: 'not-created';
+            blockedByOpenTasks?: true;
             uiMessage?: UiMessage;
         };
         'aicraft/prompt-not-confirmed': Exclude<OperationResult<never>, {
@@ -156,3 +161,32 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     }
 }
 export type { ProjectReader } from './project-reader.ts';
+/** Creation has no task verification address.*/
+export type AssistantOpenResult = {
+    operationStatus: 'confirmed';
+    value: {
+        workspaceId: string;
+        assistantSessionId: string;
+    };
+} | {
+    operationStatus: 'rejected' | 'unknown';
+    problem: OperationProblem;
+};
+/** Only creation confirmations are replayed on connection.*/
+export interface AssistantCreated {
+    kind: 'created';
+    workspaceId: string;
+    assistantSessionId: string;
+    taskId: string;
+}
+export type AssistantChange = {
+    kind: 'ready';
+    created: AssistantCreated[];
+} | AssistantCreated | {
+    kind: 'launched';
+    workspaceId: string;
+    assistantSessionId: string;
+    taskId: string;
+    runId: string;
+    sessionId: string;
+};

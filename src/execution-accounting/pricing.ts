@@ -4,7 +4,7 @@
  */
 import type { PriceResult, PriceUsage, TariffStatus } from './types.ts'
 /** Verified snapshots; retain older periods and bump ACCOUNTING_VERSION when prices/rules change. */
-export const ACCOUNTING_VERSION = 2026112503
+export const ACCOUNTING_VERSION = 2026123001
 export const PRICE_SOURCE = 'https://api-docs.deepseek.com/quick_start/pricing/'
 export const CALENDAR_SOURCE = 'https://english.beijing.gov.cn/workinginbeijing/laborrights/publicholidays/'
 // Effective dates come from official release announcements, not the date we checked the price page.
@@ -17,7 +17,11 @@ const prices = [
   { provider: 'deepseek-official', models: ['deepseek-v4-pro'], from: PRO_PRICE_FROM, input: 660, cache: 22, output: 1980 },
 ] as const // USD nanodollars per token (rates per 1M tokens × 1000).
 const peakWindows = [[60, 240], [360, 600]] as const
-const holidays2026 = [['01-01','01-03'],['02-15','02-23'],['04-04','04-06'],['05-01','05-05'],['06-19','06-21'],['09-25','09-27'],['10-01','10-07']]
+const holidaysByYear = new Map<string, readonly (readonly [string, string])[]>([
+  ['2026', [['01-01','01-03'],['02-15','02-23'],['04-04','04-06'],['05-01','05-05'],['06-19','06-21'],['09-25','09-27'],['10-01','10-07']]],
+  // https://english.www.gov.cn/policies/latestreleases/202611/06/content_WS6aed74dcc6d00ca5f9a0e22e.html
+  ['2027', [['01-01','01-03'],['02-05','02-13'],['04-03','04-05'],['05-01','05-05'],['06-09','06-09'],['09-15','09-15'],['10-01','10-07']]],
+])
 
 /** Price one request by its actual route and recorded local start, never by today's clock. */
 export function priceRequest(provider: string, model: string, startedAt: number, usage: PriceUsage): PriceResult {
@@ -31,15 +35,16 @@ export function priceRequest(provider: string, model: string, startedAt: number,
   return [result.uncached,result.cache,result.output].every(Number.isSafeInteger) ? result : { kind: 'unknown' }
 }
 
-/** UTC weekday/window rules with the explicitly supplied Chinese holiday calendar. */
+/** Apply UTC weekday/window rules and the bundled calendar for the Chinese date.*/
 export function isPeakTime(startedAt: number): boolean | null {
   const date = new Date(startedAt), minute = date.getUTCHours() * 60 + date.getUTCMinutes()
   let peak = date.getUTCDay() >= 1 && date.getUTCDay() <= 5 && peakWindows.some(([start, end]) => minute >= start && minute < end)
   if (peak) {
     const chinaDay = new Date(startedAt + 8 * 3600000).toISOString().slice(0,10)
-    if (!chinaDay.startsWith('2026-')) return null
+    const holidays = holidaysByYear.get(chinaDay.slice(0, 4))
+    if (!holidays) return null
     const day = chinaDay.slice(5)
-    if (holidays2026.some(([from,to]) => day >= from && day <= to)) peak = false
+    if (holidays.some(([from,to]) => day >= from && day <= to)) peak = false
   }
   return peak
 }

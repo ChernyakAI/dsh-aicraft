@@ -12,11 +12,11 @@ Use a [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) versio
 <a id="discover"></a>
 
 1. Enable **Custom plugin indexes** in **Plugins**.
-2. Open **Plugins → Discover → Index sources** and add:
+2. Open **Plugins → Discover**. Click **Add index source**. If you already have indexes, open the menu on the left of the toolbar and choose **Manage index sources…**. Paste the AICraft index URL into **Source address** and click **Add**.
 
    `https://raw.githubusercontent.com/ChernyakAI/dsh-aicraft/master/dsh-plugin-index.json`
 
-3. Click **Refresh**, find **AICraft** and click **Install** for the suggested compatible version. You do not need to know its number beforehand. Open **Versions** to choose another release.
+3. Select the AICraft index, click **Refresh** and find **AICraft**. Click **Install** for the suggested compatible version or open the card and choose another version under **Versions**. Check the source and confirm installation.
 4. Check the manager result and installed version in **Plugins**. Resolve reported errors; do not bypass incompatibility by approving another DSH version.
 5. Fully quit and restart DSH. On Desktop, use **Quit DeepSeek Harness**: closing the window may leave the application in the tray. Open **AICraft** in the sidebar.
 
@@ -55,13 +55,13 @@ dsh plugin --profile <profile> add "<path>/dsh-aicraft-<version>.tgz"
 ## Updating
 <a id="updating"></a>
 
-For an npm installation, wait for executors to finish. In **Plugins**, select AICraft, load the available versions and confirm **Update** for the desired compatible version. Check the result and installed version, then fully restart DSH and open the panel. Follow manager diagnostics on failure; automatic restoration of the previous version is not guaranteed.
+Before updating via npm, wait for work to finish in all active DSH chats. In **Plugins**, select AICraft, load the available versions and confirm **Update** for the desired compatible version. Check the result and installed version, then fully restart DSH and open the panel. Follow manager diagnostics on failure; automatic restoration of the previous version is not guaranteed.
 
 **Discover → Refresh** updates the catalog, not the installed package. A historical Git installation updates only within its Git source. Use the one-time transition below to move to npm. To update with an archive, remove the previous package and install the new `.tgz`.
 
 ### One-time transition from Git or an archive to npm
 
-1. Wait for AICraft executors to finish.
+1. Wait for work to finish in all active DSH chats.
 2. Remove **dsh-aicraft** in **Plugins**. The `.aicraft/` files in your projects are preserved.
 3. In the same profile, install the npm package through **Discover** or **Add plugin**, as described above. Specify a particular version if needed.
 4. Check the manager result and version. Fully restart DSH, open **AICraft** and the saved task in your project.
@@ -71,8 +71,8 @@ If AICraft does not appear or a new command returns HTTP 404, check the DSH vers
 ## Uninstalling
 <a id="uninstalling"></a>
 
-1. Wait for AICraft executors to finish.
-2. Remove the installed **dsh-aicraft** package in **Plugins**.
+1. Wait for work to finish in all active DSH chats.
+2. In **Plugins**, open the **dsh-aicraft** card and choose **More (…) → Uninstall**. If the card already shows an **Uninstall** button, click it. Confirm removal.
 3. Check the result, then fully quit and restart DSH.
 
 Project `.aicraft/` files are preserved. Removing a Discover source does not uninstall the package.

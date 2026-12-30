@@ -58,6 +58,9 @@ export class McpInstance {
     try {
       if (this.profile) await this.profile.dispose()
       else await this.opening
-    } finally { await this.group?.dispose() }
+    } finally {
+      try { await this.group?.dispose() }
+      finally { await this.profile?.closeTransport() }
+    }
   }
 }

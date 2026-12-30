@@ -15,4 +15,5 @@ export type ProjectReader = (
   cwd: string,
   config: ProjectConfig,
   signal: AbortSignal,
+  purpose?: 'creation',
 ) => Promise<ProjectView>

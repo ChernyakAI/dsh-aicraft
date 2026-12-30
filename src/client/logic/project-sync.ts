@@ -1,5 +1,5 @@
 /**
- * FILE: plugin/src/client/project-sync.ts
+ * FILE: plugin/src/client/logic/project-sync.ts
  * DESCRIPTION: Bound project rereads and publish only the latest live request
  */
 
@@ -19,7 +19,7 @@ export function projectReader<T, Context>(
   lifetime: AbortSignal,
   available: () => boolean,
   publish: (value: T, context: Context) => void,
-  failed: (error: unknown, context: Context) => void,
+  failed: (error: unknown, context: Context, last: boolean) => void,
   settled: () => void = () => {},
 ): ((context: Context) => void) & { pending(): boolean } {
   let current: AbortController | undefined
@@ -39,8 +39,9 @@ export function projectReader<T, Context>(
             return
           } catch (error) {
             if (signal.aborted) return
-            failed(error, context)
-            if (!available()) return
+            const last = attempt === 1 || !available()
+            failed(error, context, last)
+            if (last) return
           }
         }
       } finally {

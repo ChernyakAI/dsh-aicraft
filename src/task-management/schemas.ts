@@ -5,10 +5,11 @@
 import { taskIdPattern } from './identifier.ts'
 import { settingsIdPattern } from '../project-settings/identifier.ts'
 import { z } from 'zod'
-/** Agreed task state; process snapshots and executor links live separately. */
+/** Preserve saved identifiers verbatim for directory and process checks.
+ */
 export const stateSchema = z.object({
-  taskType: z.string().trim().min(1),
-  taskIdentifier: z.string().trim().min(1),
+  taskType: z.string().min(1),
+  taskIdentifier: z.string().min(1),
   taskTitle: z.string().trim().min(1).optional(), // Missing only in legacy states.
   status: z.enum(['open', 'completed', 'cancelled']),
   updatedAt: z.iso.datetime().optional(),
@@ -18,9 +19,9 @@ export const stateSchema = z.object({
   })).min(1),
 }).strict().superRefine((state, ctx) => {
   const ids = state.stepStates.map(step => step.id)
-  if (new Set(ids).size !== ids.length) ctx.addIssue({ code: 'custom', message: 'Step IDs must be unique' , params: { uiMessage: { key: 'constraintStepIDsMustBeUnique' } } })
+  if (new Set(ids).size !== ids.length) ctx.addIssue({ code: 'custom', path: ['stepStates'], message: 'Step IDs must be unique' , params: { uiMessage: { key: 'constraintStepIDsMustBeUnique' } } })
   if (state.stepStates.filter(step => step.status === 'current').length > 1) {
-    ctx.addIssue({ code: 'custom', message: 'Only one step may be current' , params: { uiMessage: { key: 'constraintOnlyOneStepMayBeCurrent' } } })
+    ctx.addIssue({ code: 'custom', path: ['stepStates'], message: 'Only one step may be current' , params: { uiMessage: { key: 'constraintOnlyOneStepMayBeCurrent' } } })
   }
 })
 export const requestSchema = z.object({

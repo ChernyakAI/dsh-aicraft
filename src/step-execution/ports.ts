@@ -2,7 +2,7 @@
  * FILE: plugin/src/step-execution/ports.ts
  * DESCRIPTION: Define execution application dependencies owned by their consumer
  */
-import type { CallContext, MessageRef, OperationResult, RunModel, RunObservation, RunRequest, RunView, WorkActivity } from './types.ts'
+import type { CallContext, LaunchKind, MessageRef, OperationResult, RunModel, RunObservation, RunRequest, RunView, WorkActivity } from './types.ts'
 
 /**
  * Read original execution records and serialize their publication under the project lock.
@@ -16,7 +16,7 @@ export interface RunStore {
  * Read and publish run facts within the owning transaction without replacing original links.
  */
 export interface RunWriter {
-  read(): Promise<RunView[]>
+  read(): Promise<{ runs: RunView[]; preparationIssue?: Error }>
   save(run: RunView): Promise<void>
 }
 /**
@@ -37,7 +37,7 @@ export interface PreparedRun {
  * Admit native work and return initial dispatch receipts through narrow ports.
  */
 export interface ExecutionRuntime {
-  admit(context: CallContext, signal: AbortSignal): Promise<ExecutionAdmission>
+  admit(context: CallContext, signal: AbortSignal, kind: LaunchKind): Promise<ExecutionAdmission>
   releaseAdmission(admission: ExecutionAdmission): void
   start(context: CallContext, prepared: PreparedRun, signal: AbortSignal): Promise<OperationResult<{ messageId: string }>>
 }

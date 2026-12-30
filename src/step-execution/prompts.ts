@@ -2,6 +2,7 @@
  * FILE: plugin/src/step-execution/prompts.ts
  * DESCRIPTION: Open saved prompts and compose defaults from current inputs
  */
+import { withSourceAccess } from '../dsh-integration/source-access.ts'
 import { writeConfirmed } from '../dsh-integration/file-write.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
 import { diagnosticPublication, diagnosticOperation, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
@@ -10,7 +11,7 @@ import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import { join } from 'node:path'
 import { readRulesAndRole } from '../project-settings/rules.ts'
 import { readTaskSnapshot,readTaskState,taskSnapshotRefusal } from '../task-management/queries.ts'
-import { hasKnowledgeMaterials } from '../work-materials/artifact-files.ts'
+import { hasKnowledgeMaterials, readSourceText } from '../work-materials/artifact-files.ts'
 import { readMaterial,targetFor,verifyMaterialWrite } from '../work-materials/materials.ts'
 import type { MaterialDocument } from '../work-materials/types.ts'
 import { OperationRefusal } from '../operation-problem.ts'
@@ -26,15 +27,15 @@ import type { MutationProgress } from './types.ts'
  * @returns Current rules, role and task requirements.
  */
 export async function readExecutionInputs(fs: FileSystem, cwd: string, taskId: string, roleId: string, signal: AbortSignal) {
-  const read = async (path: string, missing: string): Promise<string> => {
+  const read = async (path: string, missing: string): Promise<string> => withSourceAccess(fs, cwd, signal, async (access) => {
     const target = await targetFor(fs, cwd, path, signal)
     const info = await fs.stat(target, signal)
     if (!info) throw withUiMessage(new Error(missing), ownMessage({ key: 'missingInput', params: { path } }))
     if (info.type !== 'file') throw withUiMessage(new Error(`Executor input must be a file: ${path}`), ownMessage({ key: 'reasonExecutorInputMustBeAFileValue0', params: { value0: path } }))
-    const content = await fs.readText(target, signal)
+    const { text: content } = await readSourceText(fs, cwd, path, signal, { target, version: info.version }, access)
     if (!content.trim()) throw withUiMessage(new Error(`Executor input must not be empty: ${path}`), ownMessage({ key: 'reasonExecutorInputMustNotBeEmptyValue0', params: { value0: path } }))
     return content
-  }
+  })
   const { rules, role } = await readRulesAndRole(fs, cwd, roleId, signal)
   const requestPath = `.aicraft/tasks/${taskId}/request.md`
   const request = await read(requestPath, `Add task requirements in ${requestPath} before starting an executor.`)

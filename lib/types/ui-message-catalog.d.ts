@@ -3,6 +3,20 @@
  * DESCRIPTION: Define the shared message keys and their original parameter names
  */
 export interface MessageParameters {
+    assistantServices: {};
+    assistantPreset: {};
+    assistantUnverified: {};
+    remoteProject: {};
+    mainDirectoryChanged: {};
+    assistantWrongProject: {};
+    assistantConflict: {};
+    assistantReadFailed: {};
+    assistantProviderUnavailable: {
+        provider: string;
+    };
+    assistantModelUnavailable: {};
+    assistantEffortUnavailable: {};
+    assistantReloadPrompt: {};
     projectSelectionUnavailable: {};
     projectSelectionNotWritable: {};
     projectSelectionConnectionChanged: {};
@@ -467,6 +481,7 @@ export interface MessageParameters {
     taskReadSourceUnavailable: {};
     invalidProcess: {};
     invalidRunHistory: {};
+    sessionCatalogUnconfirmed: {};
     sourceUnavailable: {};
     taskDirectoryRequired: {};
     ambiguousTasks: {};
@@ -518,7 +533,10 @@ export interface MessageParameters {
     constraintAcceptedDispatchRequiresItsNativeMessageID: {};
     constraintInitialNativeMessageLinksMustAgree: {};
     constraintNativeChildExecutionRequiresItsActualCallerAndExactSpawnBackend: {};
-    constraintStandalonePanelRunsDoNotAcquireAGuessedCaller: {};
+    reasonRunPublicationUnconfirmed: {
+        phase: string | number;
+    };
+    constraintStandaloneExecutionLinks: {};
     initializing: {};
     initializeProject: {};
     selectProcess: {};
@@ -527,7 +545,9 @@ export interface MessageParameters {
         path: string | number;
     };
     prepareFirst: {};
-    closeCurrentFirst: {};
+    taskAlreadyOpen: {
+        id: string | number;
+    };
     addProcessFirst: {};
     addStepsFirst: {};
     projectReadFailed: {};
@@ -555,6 +575,9 @@ export interface MessageParameters {
     validationType: {
         field: string | number;
         expected: string | number;
+    };
+    validationUnknownFields: {
+        fields: string;
     };
     validationField: {
         field: string | number;

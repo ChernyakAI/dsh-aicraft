@@ -33,12 +33,21 @@ export declare function diagnosticCommitted(data?: Record<string, unknown>): voi
  * Retain native error stacks and causes in the existing diagnostic format.
  */
 export declare function diagnosticFailure(error: unknown, seen?: WeakSet<object>): Record<string, unknown>;
+/** Observe synchronous admission before handing work to a separately observed operation or stream.
+ * Keep the original throw and do not yield between checking the address and invoking the owner.
+ */
+export declare function diagnosticAdmission<T>(source: DiagnosticSource, identity: Partial<DiagnosticContext>, check: () => T): T;
 /**
  * START_METHOD_diagnosticOperation
  * Observe a real operation, preserving its exact result and thrown error.
  * For classified results, the owner records input acceptance at the validation boundary.
  */
 export declare function diagnosticOperation<T>(source: DiagnosticSource, identity: Partial<DiagnosticContext>, execute: () => Promise<T>, classify?: (result: T) => 'operation.completed' | 'operation.rejected' | 'operation.failed'): Promise<T>;
+/**
+ * Register the initial-outcome continuation before the launch returns and retain its originating identity.
+ * The continuation is separate from the operations that execute inside it.
+ */
+export declare function diagnosticRunSettlement(source: DiagnosticSource, identity: Partial<DiagnosticContext>, messageId: string | null, execute: () => Promise<'completed' | 'cancelled'>): Promise<void>;
 /**
  * START_METHOD_diagnosticStream
  * Keep stream operations in their originating context across next, return and cancellation.

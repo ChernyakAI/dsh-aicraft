@@ -1,11 +1,18 @@
 /**
- * FILE: plugin/src/client/task-creation.ts
+ * FILE: plugin/src/client/logic/task-creation.ts
  * DESCRIPTION: Retain each creation attempt independently of project snapshots
  */
-import type { Notice } from './messages.ts'
+import type { Notice } from '../notice.ts'
+import type { RemoteErrorDetailsMap } from '@deepseek-ai/dsh-typert-protocol'
 import type { CreateTaskRequest,TaskCreationConfirmation } from 'dsh-aicraft/types'
 
-/** Local attempt identity and its separately read result. */
+/** Create a task through the shared server operation.*/
+export interface TaskCreationPorts {
+  createTask(workspaceId: string, request: CreateTaskRequest): Promise<TaskCreationConfirmation>
+}
+
+/** Local attempt identity, its admission hold and separately read result.
+ */
 export interface TaskCreationAttempt {
   workspaceId: string
   taskIdentifier: string
@@ -15,13 +22,15 @@ export interface TaskCreationAttempt {
   confirmation: TaskCreationConfirmation | null
   reason: Notice | null
   check: TaskCreationCheck | null
+  blockedByOpenTasks?: boolean
 }
 
-/** Preserve the Remote failure code and payload supplied by the generated adapter. */
-export function isCreationRefusal(error: unknown, taskIdentifier: string): boolean {
-  const failure = error as { code?: string; details?: { taskIdentifier?: string; outcome?: string } } | null
+/** Accept a restriction only from the typed refusal for the submitted task.
+ */
+export function creationRefusal(error: unknown, taskIdentifier: string) {
+  const failure = error as { code?: string; details?: RemoteErrorDetailsMap['aicraft/task-not-created'] } | null
   return failure?.code === 'aicraft/task-not-created' && failure.details?.outcome === 'not-created'
-    && failure.details.taskIdentifier === taskIdentifier
+    && failure.details.taskIdentifier === taskIdentifier ? failure.details : undefined
 }
 
 /** Find the most recent attempt without discarding earlier project/task pairs. */
@@ -30,8 +39,8 @@ export function latestCreation(attempts: Record<string, TaskCreationAttempt>, wo
     .sort((left, right) => right.sequence - left.sequence)[0]
 }
 
-import { externalMessage, messageOf, type UiMessage } from '../ui-message.ts'
-import type { ProjectView,TaskCreationCheck } from '../dsh-integration/types.ts'
+import { externalMessage, messageOf, type UiMessage } from '../../ui-message.ts'
+import type { ProjectView,TaskCreationCheck } from '../../dsh-integration/types.ts'
 
 /**
  * Interpret an explicit fresh read in its original workspace, including closed tasks.
@@ -50,11 +59,18 @@ export function checkTaskCreation(workspaceId: string, taskIdentifier: string, p
 
 type CreationKey = Readonly<Pick<TaskCreationAttempt, 'workspaceId' | 'taskIdentifier' | 'sequence'>>
 type CreationResult = { outcome: 'created'; confirmation: TaskCreationConfirmation }
-  | { outcome: 'unknown' | 'not-created'; reason: Notice }
+  | { outcome: 'unknown'; reason: Notice }
+  | { outcome: 'not-created'; reason: Notice; blockedByOpenTasks: boolean }
 
 /** Identify attempts still awaiting a usable project read.*/
 export function awaitingCreation(attempt?: TaskCreationAttempt): boolean {
   return (attempt?.outcome === 'created' || attempt?.outcome === 'unknown') && attempt.check?.outcome !== 'found'
+}
+
+/** A known conflict needs a fresh snapshot but never a check for publication.
+ */
+function needsRead(attempt?: TaskCreationAttempt): boolean {
+  return awaitingCreation(attempt) || attempt?.blockedByOpenTasks === true
 }
 
 /**
@@ -88,16 +104,21 @@ export function creationHistory(changed: (value: Record<string, TaskCreationAtte
     /** Bind once per read cycle, including its bounded retry.*/
     capture(workspaceId: string): CreationKey | null {
       const attempt = latestCreation(records, workspaceId)
-      return attempt && awaitingCreation(attempt)
+      return attempt && needsRead(attempt)
         ? { workspaceId, taskIdentifier: attempt.taskIdentifier, sequence: attempt.sequence } : null
     },
     /**
      * Reject stale reads before publishing either outcome. Only the unknown block owns its read error.
      */
     reconcile(workspaceId: string, key: CreationKey | null, project: ProjectView | null, error?: unknown) {
-      if (!key) return awaitingCreation(latestCreation(records, workspaceId)) ? null : { select: null, explainInCheck: false }
+      if (!key) return needsRead(latestCreation(records, workspaceId)) ? null : { select: null, explainInCheck: false }
       const attempt = current(key)
-      if (workspaceId !== key.workspaceId || !attempt || !awaitingCreation(attempt)) return null
+      if (workspaceId !== key.workspaceId || !attempt || !needsRead(attempt)) return null
+      if (attempt.outcome === 'not-created') {
+        // The accepted snapshot takes over admission in the same model publication.
+        if (project) save({ ...attempt, blockedByOpenTasks: false })
+        return { select: null, explainInCheck: false }
+      }
       const check = project ? checkTaskCreation(workspaceId, key.taskIdentifier, project)
         : checkTaskCreation(workspaceId, key.taskIdentifier, null, error instanceof Error ? error.message : String(error), messageOf(error))
       save({ ...attempt, check })

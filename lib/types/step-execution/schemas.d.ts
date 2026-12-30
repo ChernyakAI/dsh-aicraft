@@ -16,6 +16,17 @@ export declare const modelAssignmentSchema: z.ZodObject<{
     model: z.ZodString;
     reasoningEffort: z.ZodDefault<z.ZodNullable<z.ZodString>>;
 }, z.core.$strip>;
+/** Validate the exact preparation record without normalizing the stored values.
+ */
+export declare const preparationSchema: z.ZodObject<{
+    sessionId: z.ZodString;
+    startedAt: z.ZodISODateTime;
+    model: z.ZodObject<{
+        provider: z.ZodString;
+        model: z.ZodString;
+        reasoningEffort: z.ZodNullable<z.ZodString>;
+    }, z.core.$strict>;
+}, z.core.$strict>;
 /**
  * Durable execution records; old task files may have no runs yet.
  */
@@ -71,10 +82,10 @@ export declare const runSchema: z.ZodObject<{
     }, z.core.$strip>>;
     dispatch: z.ZodOptional<z.ZodObject<{
         phase: z.ZodEnum<{
-            rejected: "rejected";
             registered: "registered";
             submitting: "submitting";
             accepted: "accepted";
+            rejected: "rejected";
         }>;
         messageId: z.ZodNullable<z.ZodString>;
         reason: z.ZodNullable<z.ZodString>;

@@ -3,7 +3,7 @@
  * DESCRIPTION: Shared outline variants for task actions and destructive confirmations
  */
 // Qualify both variants with button so native outline rules cannot win by load order.
-/** Share the task action class with the panel height measurement.
+/** Share the outline styling of task actions.
  */
 export const taskActionClass = 'aicraft-task-action'
 export const taskActionStyles = `

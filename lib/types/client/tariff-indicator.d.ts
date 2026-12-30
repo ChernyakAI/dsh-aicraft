@@ -1,9 +1,7 @@
-import type { TariffStatus } from '../types.ts';
+import { type TariffFacts, type TariffPorts } from './logic/tariff-model.ts';
 import { type Translator } from './messages.ts';
-/** Track one request and its next boundary for a confirmed visible choice.*/
-export declare function TariffIndicator({ t, load, active, epoch }: {
+/** Render the tariff and synchronously bridge browser document visibility.*/
+export declare function TariffIndicator({ t, load, visible, connected, costEnabled, epoch }: {
     t: Translator;
-    load(signal: AbortSignal): Promise<TariffStatus>;
-    active: boolean;
-    epoch: number;
-}): import("react").JSX.Element | null;
+    load: TariffPorts['readCostStatus'];
+} & Omit<TariffFacts, 'documentVisible'>): import("react").JSX.Element | null;

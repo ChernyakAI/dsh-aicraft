@@ -4,14 +4,17 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
+import { isDeepStrictEqual } from 'node:util'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type { Context } from '@deepseek-ai/cordis'
 import { diagnosticAccepted, diagnosticCommitted, diagnosticEvent, diagnosticFailure, diagnosticOperation } from '../dsh-integration/diagnostics.ts'
-import { actionIdSchema, connectionTypeSchema, effectiveConnectionType, nameSchema, noPackagedSkills, profileSchema, resultHistoryLimit, urlSchema } from './mcp-profile-data.ts'
+import { actionIdSchema, connectionTypeSchema, effectiveConnectionType, migrateProfile, nameSchema, noPackagedSkills, profileSchema, resultHistoryLimit, urlSchema } from './mcp-profile-data.ts'
 import type { Connection, FinalMcpActionResult, McpActionReason, McpActionResult, McpPanelSnapshot, McpProfileAction,
   McpProfileView, PackagedSkillAvailability, Pending, Profile, Settings } from './mcp-profile-data.ts'
+import { bindConnection, savedChoice, saveIssue, transport } from './mcp-policy.ts'
+import { McpTransport, type Route } from './mcp-transport.ts'
 import { OperationRefusal } from '../operation-problem.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
 import type { EdtMcpAccess } from './edt-mcp-group.ts'
@@ -39,6 +42,7 @@ export interface McpManager {
   watch(signal: AbortSignal): AsyncIterable<DshMcpRow[]>
 }
 interface Credentials {
+  resolve(ref: string): Promise<{ value: string } | undefined>
   describe(ref: string): Promise<{ configured: boolean; writable: boolean }>
   set(ref: string, token: string): Promise<void>
   unset(ref: string): Promise<void>
@@ -46,7 +50,7 @@ interface Credentials {
 class Refusal extends Error {
   constructor(readonly reason: McpActionReason, readonly subject?: string) { super(reason) }
 }
-const empty: Profile = { version: 1, mode: false, presetEnabled: false, revision: '', connections: [], retiredKeys: [] }
+const empty: Profile = { version: 2, mode: false, presetEnabled: false, revision: '', connections: [], retiredKeys: [] }
 const unavailable: McpProfileView = {
   revision: '', mode: false, presetEnabled: false, edtPresetAllowed: null, connections: [], disableNames: [], outcome: 'unavailable', reason: 'profile',
 }
@@ -55,12 +59,25 @@ const selection = ({ mode, presetEnabled, connections }: Settings): Settings => 
 const enabledNames = (value: Settings) => value.connections.filter(row => row.enabled).map(row => row.name)
 const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right)
 
+/** Keep an unchanged registration across preset changes.*/
+function sameRoute(left: Connection, right: Connection) {
+  return left.url === right.url && left.tokenRef === right.tokenRef && same(left.binding, right.binding)
+}
+
+/** A pending target never grants access during recovery.*/
+function eligible(data: Profile, row: Connection) {
+  const pending = data.pending?.phase === 'applying' ? data.pending : undefined
+  return data.mode && row.enabled && !savedChoice(row).accessIssue
+    && (!pending || (pending.kind !== 'mode' && data.mode === pending.before.mode && !pending.affected.includes(row.name)))
+}
+
 /** Manage only the registrations whose disposers were returned to this instance.*/
 export class McpProfile {
   private readonly transientResults = new Map<string, McpActionResult>()
   private lastReadResults: readonly FinalMcpActionResult[] = []
-  private readonly retiring = new Set<string>()
-  private readonly active = new Map<string, { row: Connection; stop: () => void }>()
+  private readonly retiring = new Map<string, { row: Connection; drain: Promise<void> }>()
+  private readonly transport = new McpTransport(ref => this.credentials!.resolve(ref))
+  private readonly active = new Map<string, { row: Connection; route: Route; stop: () => void }>()
   private readonly observers = new Set<() => void>()
   private readonly lifetime = new AbortController()
   private readonly path: string | undefined
@@ -111,21 +128,38 @@ export class McpProfile {
     return (await this.read()).edtPresetAllowed
   }
 
-  /** Wait for active profile writes before withdrawing owned registrations.*/
+  /** Stop the local capability before waiting on any outstanding writer.*/
   async dispose(): Promise<void> {
     this.closed = true
+    this.transport.shutdown()
     this.lifetime.abort()
     this.access.setServers([])
     if (!this.path) return
+    const path = this.path
     try {
-      await withFileLock(this.path, async () => this.withdraw(), { waitMs: 35_000 })
-    } finally { this.withdraw() }
+      await diagnosticOperation({ path: 'src/mcp-access/mcp-profile.ts' }, {}, async () => {
+        await withFileLock(path, async () => {
+          for (const name of this.active.keys()) this.withdraw(name)
+          await Promise.all([...this.retiring.keys()].map(name => this.removed(name)))
+        }, { waitMs: 35_000 })
+      })
+    } finally {
+      for (const name of this.active.keys()) this.withdraw(name)
+      await Promise.all([...this.retiring.values()].map(item => item.drain))
+    }
   }
 
-  /** Withdraw only instances contributed by this profile.*/
-  private withdraw(): void {
-    for (const { stop } of this.active.values()) stop()
-    this.active.clear()
+  /** Release the port only after the private manager scope has closed.*/
+  closeTransport() { return this.transport.close() }
+
+  /** Revoke before unregistering and retain the reference until both sides have drained.
+   */
+  private withdraw(name: string) {
+    const active = this.active.get(name)
+    if (!active) return
+    this.retiring.set(name, { row: active.row, drain: active.route.revoke() })
+    this.active.delete(name)
+    active.stop()
   }
 
   /** Reconcile coalesced profile settlements and manager events after installing both observations.
@@ -193,16 +227,16 @@ export class McpProfile {
     let snapshot: McpPanelSnapshot | undefined
     try {
       return await withFileLock(path, async () => {
-        const { data } = await this.readDocument(path, signal)
+        const { data, legacy } = await this.readDocument(path, signal)
+        this.reconcile(data, legacy)
         if (!data.mode) {
           snapshot = { state: 'available', mode: false, connections: [] }
           return snapshot
         }
         const rows = new Map(this.manager!.list().filter(row => row.configured).map(row => [row.name, row.status]))
         snapshot = { state: 'available', mode: true, connections: data.connections.map((row) => {
-          const active = this.active.get(row.name)?.row
           const status = rows.get(row.name)
-          const count = row.enabled && active?.url === row.url && active.tokenRef === row.tokenRef
+          const count = !legacy && this.matches(data, row)
             && status?.state === 'connected' ? status.toolCount : undefined
           return { name: row.name, enabled: row.enabled,
             toolCount: count !== undefined && Number.isInteger(count) && count >= 0 ? count : null }
@@ -248,7 +282,8 @@ export class McpProfile {
         const permission = async () => {
           try {
             if (this.closed) throw new Error('The active profile closed')
-            const { data } = await this.readDocument(path, signal)
+            const { data, legacy } = await this.readDocument(path, signal)
+            this.reconcile(data, legacy)
             const allowed = this.edtPresetAllowed(data)
             if (allowed === null) throw new Error('Profile permission has an unresolved change')
             return allowed
@@ -291,21 +326,17 @@ export class McpProfile {
     return { ...snapshot, actionResult: observed ?? known ?? { id, outcome: 'unknown' } }
   }
 
-  /** Fence an explicit profile write, then reconcile and persist its observed result.*/
+  /** Fence a profile write and withdraw provisional routes if publication is not confirmed.
+   */
   async change(action: McpProfileAction): Promise<McpProfileView> {
-    if (!actionIdSchema.safeParse(action.id).success) return { ...unavailable, reason: 'operation' }
+    if (!actionIdSchema.safeParse(action?.id).success) return { ...unavailable, reason: 'operation' }
     const id = action.id
     const progress: { status: 'refused' | 'replayed' | 'processed'; observed?: McpActionResult } = { status: 'refused' }
     const result = await this.lock(async (path) => {
       const loaded = await this.load(path)
-      const known = this.resultFor(loaded.data, id)
-      if (known) {
-        progress.status = 'replayed'
-        progress.observed = this.replay(known)
-        return this.view(loaded, progress.observed)
-      }
+      progress.observed = this.resultFor(loaded.data, id)
       const source = await this.open(path, loaded)
-      const recovered = this.resultFor(source.data, id)
+      const recovered = this.resultFor(source.data, id) ?? progress.observed
       if (recovered) {
         progress.status = 'replayed'
         progress.observed = this.replay(recovered)
@@ -351,7 +382,7 @@ export class McpProfile {
           .filter((ref): ref is string => !!ref && !retained.has(ref))
         const confirmed: FinalMcpActionResult = { id, outcome: 'confirmed', affected: pending.affected }
         current = await this.publish(path, current, {
-          ...pending.target, version: 1, revision: randomUUID(), unverifiedKeys,
+          ...pending.target, version: 2, revision: randomUUID(), unverifiedKeys,
           retiredKeys: [...new Set([...retiredKeys, ...oldKeys])],
           recentResults: this.appendResult(current.data, confirmed),
         })
@@ -365,6 +396,7 @@ export class McpProfile {
         if (progress.observed) return { ...unavailable, actionResult: progress.observed }
         const actual = await this.load(path).catch(() => undefined)
         if (!actual) {
+          for (const name of current.data.pending?.affected ?? []) this.withdraw(name)
           const result: McpActionResult = { id, outcome: 'unknown', reason: 'external' }
           progress.observed = result
           this.remember(result)
@@ -373,10 +405,12 @@ export class McpProfile {
         const published = actual.data.recentResults?.find(result => result.id === id)
         if (published) {
           progress.observed = published
+          this.reconcile(actual.data, actual.legacy)
           return this.view(actual, published)
         }
         if (actual.revision !== current.revision) {
           current = actual
+          this.reconcile(actual.data, actual.legacy)
           return report('unknown', this.pendingConflict(actual.data) ? 'pendingConflict' : 'external')
         }
         const refusal = error instanceof Refusal ? error : undefined
@@ -399,12 +433,14 @@ export class McpProfile {
           } catch {
             if (progress.observed) return { ...unavailable, actionResult: progress.observed }
             current = await this.load(path)
+            this.reconcile(current.data, current.legacy)
             const published = current.data.recentResults?.find(result => result.id === id)
             if (!published) return report('partial', 'restore', refusal.subject)
             progress.observed = published
             return this.view(current, published)
           }
         }
+        this.reconcile(actual.data, actual.legacy)
         const outcome = actual.data.pending?.id === id && actual.data.pending.phase === 'applying'
           ? refusal && refusal.reason !== 'removalUnknown' ? 'partial' : 'unknown'
           : 'rejected'
@@ -493,7 +529,7 @@ export class McpProfile {
     return loaded
   }
 
-  /** Read saved settings and reconcile chat access, without changing cached action outcomes.
+  /** Parse and version raw settings without activating any migration or pending target.
    */
   private async readDocument(path: string, signal?: AbortSignal) {
     try {
@@ -501,15 +537,14 @@ export class McpProfile {
         if (error.code === 'ENOENT') return undefined
         throw error
       })
-      let data = empty
+      let parsed: ReturnType<typeof profileSchema.parse> = empty
       if (raw !== undefined) {
-        try { data = profileSchema.parse(JSON.parse(raw)) }
+        try { parsed = profileSchema.parse(JSON.parse(raw)) }
         catch { throw new Refusal('invalidDocument') }
       }
       signal?.throwIfAborted()
-      this.observeConfirmedSkills(data)
-      this.syncAccess(data)
-      return { data, revision: hash(raw ?? '') }
+      const data = parsed.version === 1 ? migrateProfile(parsed) : parsed
+      return { data, legacy: parsed.version === 1, revision: hash(raw ?? '') }
     } catch (error) {
       if (!signal?.aborted) this.access.setServers([])
       throw error
@@ -526,45 +561,65 @@ export class McpProfile {
     if (data.pending) diagnosticEvent('mcp.intent.persisted', {
       document: 'mcp-profile', phase: data.pending.phase, actionId: data.pending.id,
     })
-    return { data, revision: hash(raw) }
+    return { data, legacy: false, revision: hash(raw) }
   }
 
-  /** At start, only confirmed records outside the interrupted action are eligible for restoration.*/
+  /** Publish legacy bindings before restoring confirmed entries. Panel observations never call this operation.
+   */
   private async open(path: string, loaded?: Awaited<ReturnType<McpProfile['load']>>) {
     let current = loaded ?? await this.load(path)
-    if (this.initialized) return current
+    this.reconcile(current.data, current.legacy)
+    if (current.legacy) {
+      current = await this.publish(path, current, current.data)
+      diagnosticCommitted({ document: 'mcp-profile', phase: 'migration' })
+      this.initialized = false
+    }
+    const restoring = current.data.connections.filter((row) => {
+      const previous = this.retiring.get(row.name)
+      return eligible(current.data, row) && (!this.initialized || (previous && sameRoute(previous.row, row)))
+    })
+    if (this.initialized && !restoring.length) return current
     if (current.data.pending?.phase === 'prepared') {
       current = await this.publish(path, current, this.discardPrepared(current.data))
     }
-    const blocked = new Set(current.data.pending?.affected)
-    const allowed = current.data.mode ? current.data.connections.filter(row => row.enabled && !blocked.has(row.name)) : []
-    for (const row of allowed) {
-      try { this.register(row, { restoring: true }) }
-      catch (error) { this.startupRefusal = error instanceof Refusal ? error : new Refusal('operation', row.name) }
+    for (const row of restoring) {
+      try {
+        if (this.retiring.has(row.name)) await this.removed(row.name)
+        await this.register(row, { restoring: true })
+      } catch (error) { this.startupRefusal = error instanceof Refusal ? error : new Refusal('operation', row.name) }
     }
     this.initialized = true
     this.syncAccess(current.data)
     return this.collectKeys(path, current)
   }
 
-  /** Publish only owned registrations matching the confirmed enabled rows.*/
-  private syncAccess(data: Profile): void {
-    const applying = data.pending?.phase === 'applying' ? data.pending : undefined
-    const allowed = this.initialized && !this.closed && data.mode
-      && applying?.kind !== 'mode' && (!applying || data.mode === applying.before.mode)
-    const blocked = new Set(applying?.affected)
-    const servers = allowed ? data.connections.filter((row) => {
-      const active = this.active.get(row.name)?.row
-      return row.enabled && !blocked.has(row.name) && active?.url === row.url && active.tokenRef === row.tokenRef
-    }).map(row => row.name) : []
-    this.access.setServers(servers)
+  /** Revoke obsolete routes on external changes without registering from panel observations.
+   */
+  private reconcile(data: Profile, legacy: boolean) {
+    const confirmed = this.syncAccess(data, legacy)
+    for (const name of this.active.keys()) if (!confirmed.has(name)) this.withdraw(name)
+    if (!legacy) this.observeConfirmedSkills(data)
+  }
+
+  /** Require the same confirmed endpoint and grant for chats, settings and panel counts.
+   */
+  private matches(data: Profile, row: Connection) {
+    const active = this.active.get(row.name)
+    return this.initialized && !this.closed && !!active && sameRoute(active.row, row) && eligible(data, row)
+  }
+
+  /** Suppress affected publications until the intent settles.*/
+  private syncAccess(data: Profile, legacy = false) {
+    const names = legacy ? [] : data.connections.filter(row => this.matches(data, row)).map(row => row.name)
+    this.access.setServers(names)
+    return new Set(names)
   }
 
   /** Include owned runtime registrations even if the current file no longer lists them as enabled.*/
   private disableNames(data: Profile): string[] {
     const pendingDisable = data.pending?.phase === 'applying' && data.pending.kind === 'mode' && !data.pending.target.mode
       ? data.pending.affected : []
-    return [...new Set([...enabledNames(data), ...this.active.keys(), ...this.retiring, ...pendingDisable])].sort()
+    return [...new Set([...enabledNames(data), ...this.active.keys(), ...this.retiring.keys(), ...pendingDisable])].sort()
   }
 
   /** Separate confirmed launch permission from the state of individual connections.*/
@@ -582,12 +637,16 @@ export class McpProfile {
       ...selection(settings),
       connections: settings.connections.map(row => ({ ...row, connectionType: row.connectionType ?? 'custom' })),
     })
-    return !same(normalize(data.pending.before), normalize(data))
+    return !isDeepStrictEqual(normalize(data.pending.before), normalize(data))
   }
 
   /** Validate names, including replacements of active connections, before writing an intent.
    */
   private async plan(data: Profile, revision: string, action: McpProfileAction): Promise<Pending> {
+    const fields = action.kind === 'save' ? ['name', 'url', 'previousName', 'connectionType', 'token', 'tokenMode', 'httpConsent']
+      : action.kind === 'mode' ? ['enabled', 'confirmed'] : action.kind === 'preset' ? ['enabled']
+        : action.kind === 'toggle' ? ['name', 'enabled'] : ['name', 'confirmed']
+    if (Object.keys(action).some(key => !['id', 'revision', 'kind', ...fields].includes(key))) throw new Refusal('operation')
     const before = selection(data)
     const target = { ...before, connections: [...before.connections] }
     let affected: string[]
@@ -621,12 +680,12 @@ export class McpProfile {
           this.ambient.list().some(row => row.name === name) ||
           this.manager.list().some(row => row.name === name && !this.active.has(name)))) throw new Refusal('occupied', name)
         if (name === original && replacesConnection) this.assertAmbientNameFree(name)
-        if (action.tokenMode === 'replace') {
-          if (!action.token || !/^[\x21-\x7e]+$/.test(action.token)) throw new Refusal('token')
-          proposedKey = await this.freeKey()
-        }
-        const next: Connection = { name, url: action.url!, connectionType, enabled: previous?.enabled ?? true,
-          tokenRef: proposedKey ?? (action.tokenMode === 'clear' ? undefined : previous?.tokenRef) }
+        if (previous && action.connectionType !== undefined) throw new Refusal('operation')
+        const issue = saveIssue(action, previous)
+        if (issue) throw new Refusal(issue, name)
+        if (action.tokenMode === 'replace') proposedKey = await this.freeKey()
+        const next = bindConnection({ name, url: action.url!, connectionType, enabled: previous?.enabled ?? true,
+          tokenRef: proposedKey ?? (action.tokenMode === 'clear' ? undefined : previous?.tokenRef) }, transport(action.url!) === 'http')
         if (previous) target.connections[target.connections.indexOf(previous)] = next
         else target.connections.push(next)
         affected = [...new Set(previous ? [previous.name, name] : [name])]
@@ -635,6 +694,8 @@ export class McpProfile {
         if (action.kind === 'remove' && same(action.confirmed, [previous.name])) {
           target.connections.splice(target.connections.indexOf(previous), 1)
         } else if (action.kind === 'toggle' && typeof action.enabled === 'boolean') {
+          const issue = savedChoice(previous).accessIssue
+          if (action.enabled && issue) throw new Refusal(issue, previous.name)
           target.connections[target.connections.indexOf(previous)] = { ...previous, enabled: action.enabled }
         } else throw new Refusal('operation')
         affected = [previous.name]
@@ -642,17 +703,34 @@ export class McpProfile {
     }
     const pending = data.pending?.phase === 'applying' ? data.pending : undefined
     if (pending) {
-      if (!this.pendingConflict(data) && (pending.kind !== action.kind
+      const repair = action.kind === 'save' && this.repairEnable(data, action.previousName)
+      if (!repair && !this.pendingConflict(data) && (pending.kind !== action.kind
         || !affected.every(name => pending.affected.includes(name))
-        || pending.target.mode !== target.mode)) throw new Refusal('pending')
+        || pending.target.mode !== target.mode)) {
+        // Keep the repair target with this refusal so an addressed read can explain it independently.
+        const [name] = pending.affected
+        throw new Refusal('pending', this.repairEnable(data, name) ? name : undefined)
+      }
       // Apply the newly selected target to both scopes, including registrations left by the interruption.
       affected = [...new Set([...affected, ...pending.affected])]
     }
     if (action.kind === 'mode' && target.mode) {
-      affected = [...new Set([...affected, ...this.active.keys(), ...this.retiring])]
+      affected = [...new Set([...affected, ...this.active.keys(), ...this.retiring.keys()])]
     }
     return { id: action.id, phase: 'prepared', kind: action.kind, source: revision, before, target, affected,
       proposedKey, keyStored: false }
+  }
+
+  /** Let a fresh edit resolve an interrupted enable without enabling the confirmed disabled row.
+   */
+  private repairEnable(data: Profile, name?: string) {
+    const pending = data.pending
+    if (!name || pending?.phase !== 'applying' || pending.kind !== 'toggle' || this.pendingConflict(data)
+      || !same(pending.affected, [name])) return false
+    const row = data.connections.find(item => item.name === name)
+    const target = pending.target.connections.find(item => item.name === name)
+    return !!row && !row.enabled && !!target?.enabled && sameRoute(row, target)
+      && transport(row.url) === 'http' && !savedChoice(row).httpAllowed
   }
 
   /** Allocate only a reference DSH currently reports as free and writable.*/
@@ -669,22 +747,21 @@ export class McpProfile {
   /** Recheck names before replacing connections and restore confirmed rows in the private manager on rollback.
    */
   private async apply(target: Settings, affected: string[], { restoring = false } = {}): Promise<void> {
-    const desired = new Map(target.connections.filter(row => target.mode && row.enabled).map(row => [row.name, row]))
+    const desired = new Map(target.connections.filter(row => target.mode && row.enabled && !savedChoice(row).accessIssue)
+      .map(row => [row.name, row]))
     for (const name of affected) {
       const row = desired.get(name)
       if (this.retiring.has(name)) await this.removed(name)
-      if (row && !this.active.has(name)) this.register(row, { restoring })
+      if (row && !this.active.has(name)) await this.register(row, { restoring })
     }
     for (const name of affected) {
       const existing = this.active.get(name)
       const row = desired.get(name)
-      if (existing && (!row || row.url !== existing.row.url || row.tokenRef !== existing.row.tokenRef)) {
+      if (existing && (!row || !sameRoute(existing.row, row))) {
         if (row && !restoring) this.assertAmbientNameFree(name)
-        this.retiring.add(name)
-        existing.stop()
-        this.active.delete(name)
+        this.withdraw(name)
         await this.removed(name)
-        if (row) this.register(row, { restoring })
+        if (row) await this.register(row, { restoring })
       }
     }
   }
@@ -694,26 +771,38 @@ export class McpProfile {
     if (this.ambient.list().some(item => item.name === name)) throw new Refusal('occupied', name)
   }
 
-  /** Restore confirmed rows in the private manager despite a late ambient collision.*/
-  private register(row: Connection, { restoring = false } = {}): void {
-    if (!restoring) this.assertAmbientNameFree(row.name)
+  /** Register only the private route and revoke it if registration fails.*/
+  private async register(row: Connection, { restoring = false } = {}): Promise<void> {
+    let route: Route | undefined
     try {
-      const headers = row.tokenRef ? { Authorization: 'Bearer ${credential:' + row.tokenRef + '}' } : undefined
-      const stop = this.manager!.register(row.name, { transport: 'streamable-http', url: row.url, headers })
-      this.active.set(row.name, { row, stop })
+      route = await this.transport.prepare(row)
+      if (this.closed) throw new Refusal('profile')
+      if (!restoring) this.assertAmbientNameFree(row.name)
+      const stop = this.manager.register(row.name, { transport: 'streamable-http', url: route.url, headers: route.headers })
+      this.active.set(row.name, { row, stop, route })
       diagnosticEvent('mcp.registration.accepted', { name: row.name })
-    } catch {
+    } catch (error) {
+      await route?.revoke()
+      if (error instanceof Refusal) throw error
       const occupied = this.manager!.list().some(item => item.name === row.name && item.configured)
       throw new Refusal(occupied ? 'occupied' : 'registration', row.name)
     }
   }
 
-  /** Wait for observed removal and distinguish retained cleanup or a new owner's registration.*/
+  /** Await route drain and native removal within one deadline.*/
   private async removed(name: string): Promise<void> {
     const deadline = AbortSignal.timeout(30_000)
     for await (const rows of this.manager!.watch(deadline)) {
       const row = rows.find(item => item.name === name)
       if (!row) {
+        const drain = this.retiring.get(name)?.drain
+        if (drain) {
+          const ended = new AbortController()
+          try {
+            await Promise.race([drain, once(deadline, 'abort', { signal: ended.signal })
+              .then(() => { throw new Refusal('removalUnknown', name) })])
+          } finally { ended.abort() }
+        }
         this.retiring.delete(name)
         diagnosticEvent('mcp.registration.removed', { name })
         return
@@ -728,7 +817,7 @@ export class McpProfile {
   private async collectKeys(path: string, current: Awaited<ReturnType<McpProfile['load']>>) {
     const data = current.data
     const inUse = new Set([...data.connections, ...(data.pending?.target.connections ?? []),
-      ...[...this.active.values()].map(item => item.row)].map(row => row.tokenRef))
+      ...[...this.active.values(), ...this.retiring.values()].map(item => item.row)].map(row => row.tokenRef))
     for (const ref of data.unverifiedKeys ?? []) inUse.add(ref)
     const remaining = []
     for (const ref of data.retiredKeys) {
@@ -763,18 +852,21 @@ export class McpProfile {
         const active = this.active.get(row.name)
         const configured = data.mode && row.enabled
         let status: McpProfileView['connections'][number]['status']
-        const matches = active && configured && active.row.url === row.url && active.row.tokenRef === row.tokenRef
+        const matches = this.matches(data, row)
+        const choice = savedChoice(row)
+        const exchangeIssue = matches && active?.route.issue
         if (matches) {
           const observed = rows.find(item => item.name === row.name && item.configured)?.status.state
           status = observed === 'connected' || observed === 'connecting' ? observed : 'unavailable'
-        } else if (active || this.retiring.has(row.name) || applying?.affected.includes(row.name)) {
+        } else if (applying?.affected.includes(row.name) || (!choice.accessIssue && (active || this.retiring.has(row.name)))) {
           status = 'unknown'
         } else {
           status = configured ? 'unavailable' : 'inactive'
         }
         const presetNameConflict = matches && ambientNames?.has(row.name)
-        return { name: row.name, url: row.url, connectionType: effectiveConnectionType(row), enabled: row.enabled,
-          hasToken: !!row.tokenRef, status,
+        return { name: row.name, ...choice, connectionType: effectiveConnectionType(row), enabled: row.enabled, status,
+          ...(exchangeIssue ? { exchangeIssue } : {}),
+          ...(this.repairEnable(data, row.name) ? { repairEnable: true as const } : {}),
           ...(presetNameConflict ? { presetNameConflict: true as const } : {}) }
       }),
     }

@@ -3,6 +3,7 @@
  * DESCRIPTION: Project usage events and aggregate billable attempts and time intervals
  */
 import type { SessionEvent } from '@deepseek-ai/dsh-session/types'
+import { lastAssistantStreamChunk, type AssistantStreamRecord } from '@deepseek-ai/dsh-llm/assistant-stream'
 import { z } from 'zod'
 import { emptyGeneration, foldGeneration, ownGenerationSchema } from './generation.ts'
 import { emptyTiming, foldTiming, ownTimingSchema } from './timing.ts'
@@ -31,7 +32,8 @@ const usageSchema = z.object({ inputTokens: count, outputTokens: count, totalTok
 const modelSchema = routeSchema.extend({ totals: totalsSchema })
 const bucketSchema = modelSchema.extend({ period: z.enum(['peak', 'off-peak', 'unavailable']),
   cost: costTotalsSchema })
-const attemptSchema = z.object({ start: count, route: routeSchema.nullable(), sample: usageSchema.nullable() })
+const attemptSchema = z.object({ start: count.nullable(), finished: z.boolean(), route: routeSchema.nullable(),
+  sample: usageSchema.nullable() })
 const accountingFields = z.object({ boundary: count, route: routeSchema.nullable() })
 export const accountingSchema = accountingFields.extend({
   attempt: attemptSchema.extend({ charged: modelSchema.nullable() }).nullable(), generation: ownGenerationSchema, timing: ownTimingSchema,
@@ -125,12 +127,16 @@ function foldAttempt<T, S extends AttemptState<T>>(state: S, event: SessionEvent
   if (event.seq < state.boundary) return state
   const settle = () => current && current.charged === null ? charge(state, current, null) : state
   if (type === 'step/start' || type === 'llm/retry-started') {
-    return { ...settle(), attempt: { start: event.time, route: state.route, sample: null, charged: null } }
+    return { ...settle(), attempt: { start: event.time, finished: false, route: state.route, sample: null, charged: null } }
   }
   if ((type === 'assistant/attempt' || type === 'assistant/message') && current) {
     const parsed = routeSchema.safeParse(record(data.message).source)
-    const next = { ...current, sample: sampleOf(data) ?? current.sample, route: parsed.success ? parsed.data : current.route }
-    return charge(state, next, current.charged)
+    // A compacted retry can start without a retry-started event. No stream time is a request start.
+    const attempt = current.finished ? { start: null, route: state.route, sample: null, charged: null } : current
+    const finished = type === 'assistant/attempt' && Array.isArray(data.stream)
+      && lastAssistantStreamChunk(data.stream as AssistantStreamRecord[], 'finish') !== undefined
+    const next = { ...attempt, finished, sample: sampleOf(data) ?? attempt.sample, route: parsed.success ? parsed.data : attempt.route }
+    return charge(state, next, attempt.charged)
   }
   if (type === 'llm/retry') return settle()
   if (type === 'step/end' || type === 'turn/end') return { ...settle(), attempt: null }
@@ -151,7 +157,7 @@ function costBucket(attempt: Attempt): z.infer<typeof bucketSchema> {
   const route = routeOf(attempt)
   const { totals, usage } = contribution(attempt)
   const cost = zeroCost()
-  const price = usage ? priceRequest(route.provider, route.model, attempt.start, usage)
+  const price = usage && attempt.start !== null ? priceRequest(route.provider, route.model, attempt.start, usage)
     : { kind: route.provider === 'lmstudio' ? 'local' : 'unknown' } as const
   if (price.kind === 'local') cost.local = 1
   else if (price.kind === 'priced') {
@@ -160,7 +166,7 @@ function costBucket(attempt: Attempt): z.infer<typeof bucketSchema> {
     cost.cacheCost = price.cache
     cost.outputCost = price.output
   } else cost.unknownPrice = 1
-  const peak = cost.priced ? isPeakTime(attempt.start) : null
+  const peak = cost.priced && attempt.start !== null ? isPeakTime(attempt.start) : null
   return { ...route, totals, cost, period: peak === null ? 'unavailable' : peak ? 'peak' : 'off-peak' }
 }
 
@@ -181,7 +187,7 @@ export const costProjection = {
 
 /** Fold base usage and owned intervals. Inherited events establish routing only.*/
 export const accountingProjection = {
-  key: 'aicraftAccounting' as const, stateVersion: 2026112601, stateSchema: accountingSchema,
+  key: 'aicraftAccounting' as const, stateVersion: 2026123001, stateSchema: accountingSchema,
   init: (_header: unknown, boundary: number): AccountingState => ({ generation: emptyGeneration(), timing: emptyTiming(),
     boundary, tracked: false, route: null, totals: zeroTotals(), models: [], attempt: null, intervals: [],
     openSince: null, children: [] }),

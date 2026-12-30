@@ -4,16 +4,11 @@
  */
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client';
 import { type UiMessage } from '../ui-message.ts';
+import { type Notice } from './notice.ts';
 export type Translator = PropsLocale<'aicraft'>['t'];
-/** Local messages retain the original failure, including unknown outcomes and nested causes. */
-export interface Notice {
-    value: unknown;
-    context?: UiMessage;
-}
-/**
- * Retain an asynchronous result without freezing its language.
+/** Render only new causes, retaining the file of a newly exposed secondary constraint.
  */
-export declare function notice(value: unknown, context?: UiMessage): Notice;
+export declare function additionalMessage(t: Translator, shown: UiMessage | undefined, message: UiMessage | undefined, original?: string): string;
 /**
  * Translate a known descriptor; unknown keys use an action explanation and the original diagnostic.
  */

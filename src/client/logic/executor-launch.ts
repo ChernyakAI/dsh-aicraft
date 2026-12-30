@@ -1,31 +1,41 @@
 /**
- * FILE: plugin/src/client/executor-launch.ts
+ * FILE: plugin/src/client/logic/executor-launch.ts
  * DESCRIPTION: Retain the latest executor attempt per task and own its explicit verification
  */
-import type { ProjectView, RunModel, RunView, VerificationRequest } from '../types.ts'
-import type { PanelFace } from './panel.tsx'
-import { notice, type Notice } from './messages.ts'
-import { OperationPresentationError } from './operation-result.ts'
+import type { MaterialDocument, ProjectView, RunModel, RunObservation, RunView, VerificationRequest } from '../../types.ts'
+import { notice, snapshotNotice, type Notice } from '../notice.ts'
+import { OperationPresentationError } from '../operation-result.ts'
 
 type Address = { workspaceId: string; taskId: string; stepId: string; attemptId: string }
-type Attempt = Address & (
+export type LaunchAttempt = Address & (
   | { outcome: 'waiting' }
   | { outcome: 'confirmed'; run: RunView; refresh: 'pending' | 'failed' | 'seen' }
   | { outcome: 'rejected'; reason: Notice }
   | { outcome: 'unknown'; reason: Notice; verification?: VerificationRequest; result?: Notice; checkError?: Notice }
 )
-type CheckPorts = Pick<PanelFace, 'loadMaterial' | 'openMaterial' | 'observeRun'>
+type WaitingAttempt = Extract<LaunchAttempt, { outcome: 'waiting' }>
+/** Submit an executor start with its original attempt identity.*/
+export interface ExecutorStartPorts {
+  startStep(workspaceId: string, taskId: string, stepId: string, model: RunModel | null, attemptId: string): Promise<RunView>
+}
+
+/** Verify an original launch or open its original document.*/
+export interface ExecutorCheckPorts {
+  /** Cancel explicit verification independently of history navigation.*/
+  observeRun(workspaceId: string, taskId: string, runId: string | null, attemptId: string | null,
+    signal?: AbortSignal): Promise<RunObservation>
+  loadMaterial(workspaceId: string, path: string, signal: AbortSignal): Promise<MaterialDocument>
+  openMaterial(workspaceId: string, workspaceTitle: string, path: string, preview?: MaterialDocument): void
+}
 const key = (workspaceId: string, taskId: string) => JSON.stringify([workspaceId, taskId])
 
-/** Own synchronous attempt identity across renders and publish immutable panel snapshots.
+/** Own synchronous attempt identity and retain records for the panel model.
  */
-export function executorLaunches(publish: (snapshot: ReadonlyMap<string, Attempt>) => void) {
-  let records = new Map<string, Attempt>()
+export function executorLaunches() {
+  const records = new Map<string, LaunchAttempt>()
   let checking: AbortController | undefined
-  const save = (attempt: Attempt) => {
-    records = new Map(records).set(key(attempt.workspaceId, attempt.taskId), attempt)
-    publish(records)
-  }
+  const save = (attempt: LaunchAttempt) => { records.set(key(attempt.workspaceId, attempt.taskId), attempt) }
+  const selected = (workspaceId: string, taskId: string) => records.get(key(workspaceId, taskId))
   /** End only the explicit read, retaining its original address.
    */
   const cancel = () => {
@@ -33,23 +43,30 @@ export function executorLaunches(publish: (snapshot: ReadonlyMap<string, Attempt
     checking = undefined
   }
 
-  /** Send once, retaining the command result independently of visibility and project reads.
+  /** Establish the original identity before occupying the command queue.
    */
-  async function start(workspaceId: string, taskId: string, stepId: string, model: RunModel | null, send: PanelFace['startStep']) {
+  function begin(workspaceId: string, taskId: string, stepId: string): WaitingAttempt {
     cancel()
     const address = { workspaceId, taskId, stepId, attemptId: crypto.randomUUID() }
     const waiting = { ...address, outcome: 'waiting' as const }
     save(waiting)
-    let result: Attempt
+    return waiting
+  }
+
+  /** Submit the admitted attempt after publishing the occupied command queue.*/
+  async function start(waiting: WaitingAttempt, model: RunModel | null, send: ExecutorStartPorts['startStep']) {
+    const { workspaceId, taskId, stepId, attemptId } = waiting
+    const address = { workspaceId, taskId, stepId, attemptId }
+    let result: LaunchAttempt
     try {
-      const run = await send(workspaceId, taskId, stepId, model, address.attemptId)
+      const run = await send(workspaceId, taskId, stepId, model, attemptId)
       result = { ...address, outcome: 'confirmed', run, refresh: 'pending' }
     } catch (error) {
       if (error instanceof OperationPresentationError) {
         result = error.verification
-          ? { ...address, outcome: 'unknown', reason: notice(error), verification: error.verification }
-          : { ...address, outcome: 'rejected', reason: notice(error) }
-      } else result = { ...address, outcome: 'unknown', reason: notice(error, { key: 'outcomeUnknown' }) }
+          ? { ...address, outcome: 'unknown', reason: snapshotNotice(error), verification: { ...error.verification } }
+          : { ...address, outcome: 'rejected', reason: snapshotNotice(error) }
+      } else result = { ...address, outcome: 'unknown', reason: snapshotNotice(notice(error, { key: 'outcomeUnknown' })) }
     }
     if (records.get(key(workspaceId, taskId)) === waiting) save(result)
   }
@@ -74,7 +91,7 @@ export function executorLaunches(publish: (snapshot: ReadonlyMap<string, Attempt
 
   /** Apply a result only while both the attempt and this continuous view's latest check are current.
    */
-  async function check(original: Attempt, title: string, ports: CheckPorts, refresh: () => void) {
+  async function check(original: LaunchAttempt, title: string, ports: ExecutorCheckPorts, changed: () => void, refresh: () => void) {
     const { workspaceId, taskId, attemptId, stepId } = original
     const id = key(workspaceId, taskId)
     if (original.outcome !== 'unknown' || records.get(id) !== original) return
@@ -93,22 +110,24 @@ export function executorLaunches(publish: (snapshot: ReadonlyMap<string, Attempt
         if (!current()) return
         if (document.path !== target.path) throw { key: 'verificationForeign' }
         ports.openMaterial(workspaceId, title, target.path, document)
-        save({ ...original, checkError: undefined, result: notice({ key: 'launchDocumentReadable' }) })
+        save({ ...original, checkError: undefined, result: snapshotNotice({ key: 'launchDocumentReadable' }) })
+        changed()
       } else {
         const observed = await ports.observeRun(workspaceId, taskId, null, attemptId, request.signal)
         if (!current()) return
-        save({ ...original, checkError: undefined, result: notice({ key: 'launchFound',
+        save({ ...original, checkError: undefined, result: snapshotNotice({ key: 'launchFound',
           params: { outcome: observed.initialOutcome.state, availability: observed.availability.executor.state } }) })
-        refresh()
+        changed()
+        if (checking === request) refresh()
       }
     } catch (error) {
-      if (current()) save({ ...original, checkError: notice(error) })
+      if (current()) {
+        save({ ...original, checkError: snapshotNotice(error) })
+        changed()
+      }
     } finally {
       if (checking === request) checking = undefined
     }
   }
-  return { start, cancel, check, capture }
+  return { begin, start, cancel, check, capture, selected }
 }
-
-export type LaunchSnapshot = ReadonlyMap<string, Attempt>
-export const selectedLaunch = (snapshot: LaunchSnapshot, workspaceId: string, taskId: string) => snapshot.get(key(workspaceId, taskId))

@@ -6,27 +6,28 @@ import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/cl
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client';
 import type { ProjectPresence, TaskView } from 'dsh-aicraft/types';
 import { type ReactNode } from 'react';
-/** Use DSH's standard menu so project entries can carry the sidebar icon. */
-export declare function ProjectPicker({ projects, presence, selectedId, busy, t, select }: {
+/** Use DSH's standard menu so project entries can carry the sidebar icon.
+ */
+export declare function ProjectPicker({ projects, presence, selectedId, disabled, t, select }: {
     projects: readonly WorkspaceView[];
-    presence: ProjectPresence[];
+    presence: readonly Readonly<ProjectPresence>[];
     selectedId: string;
-    busy: boolean;
+    disabled: boolean;
     t: PropsLocale<'aicraft'>['t'];
     select(id: string): void;
 }): ReactNode;
-/** Size the scrolling viewport and rows of the portal menu.
+/** Keep both creation actions in the menu's keyboard order above the scrolling task history.
  */
-export declare const taskMenuStyles = "\n.aicraft-task-menu > [role=\"presentation\"] {\n  max-height: 260px;\n  overflow-y: auto;\n}\n.aicraft-task-menu [role=\"menuitem\"] {\n  height: 52px;\n  box-sizing: border-box;\n}\n";
-/** Browse task history without changing the project's open task. */
-export declare function TaskPicker({ tasks, selectedId, busy, t, select, create, canCreate }: {
+export declare function TaskPicker({ tasks, selectedId, disabled, t, select, create, canCreate, assist, canAssist }: {
     tasks: TaskView[];
     selectedId: string;
-    busy: boolean;
+    disabled: boolean;
     t: PropsLocale<'aicraft'>['t'];
     select(id: string): void;
     create(): void;
     canCreate: boolean;
+    assist(): void;
+    canAssist: boolean;
 }): ReactNode;
 /**
  * Render the AICraft sidebar icon.

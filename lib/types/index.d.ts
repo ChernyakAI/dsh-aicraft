@@ -21,4 +21,4 @@ export declare const name: string;
  * @param config - Validated deployment limits.
  */
 export declare function apply(ctx: Context, config: Config): void;
-export { diagnosticContext, observeDiagnostics } from './dsh-integration/diagnostics.ts';
+export { diagnosticContext, diagnosticRunSettlement, observeDiagnostics } from './dsh-integration/diagnostics.ts';

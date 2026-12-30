@@ -14,6 +14,10 @@ export interface UiMessagePart {
 export interface UiMessage extends UiMessagePart {
   related?: UiMessagePart[]
 }
+/** Flatten a group before combining independent failures.*/
+export function messageParts({ related = [], ...first }: UiMessage): UiMessagePart[] {
+  return [first, ...related]
+}
 type OwnedMessage = { [K in keyof MessageParameters]: {
   key: K
   details?: string[]

@@ -5,78 +5,82 @@ import type {
   TypertRemoteInfo,
   TypertRemoteMethod,
 } from '@deepseek-ai/dsh-typert-protocol'
-import type { BundledEdtMcpSkill, CreateTaskRequest, ExecutionStatistics, InitializeProjectRequest, MaterialDocument, MaterialGroup, McpPanelSnapshot, McpProfileAction, McpProfileView, MessageRef, OperationResult, ProcessDefinition, ProcessDocument, ProcessTemplateLanguage, ProjectChange, ProjectPresence, ProjectSettings, ProjectView, RoleDocument, RunModel, RunObservation, TariffStatus, TaskChangeConfirmation, TaskCreationConfirmation, TaskSnapshot } from 'dsh-aicraft/types'
+import type { AssistantChange, AssistantOpenResult, BundledEdtMcpSkill, CreateTaskRequest, ExecutionStatistics, InitializeProjectRequest, MaterialDocument, MaterialGroup, McpPanelSnapshot, McpProfileAction, McpProfileView, MessageRef, OperationResult, ProcessDefinition, ProcessDocument, ProcessTemplateLanguage, ProjectChange, ProjectPresence, ProjectSettings, ProjectView, RoleDocument, RunModel, RunObservation, TariffStatus, TaskChangeConfirmation, TaskCreationConfirmation, TaskSnapshot } from 'dsh-aicraft/types'
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface TypertRemoteNamespace$61696372616674 {
     changeMcpProfile: (action: McpProfileAction) => Promise<RemoteResult<McpProfileView>>
-    changes: (workspaceId: string, taskId: string | null, signal?: AbortSignal) => RemoteStreamHandle<ProjectChange, never>
-    closeTask: (workspaceId: string, taskId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
-    completeStep: (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
+    changes: (workspaceId: string, mainDirectory: string, taskId: string | null, signal?: AbortSignal) => RemoteStreamHandle<ProjectChange, never>
+    closeTask: (workspaceId: string, mainDirectory: string, taskId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
+    completeStep: (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
     costStatus: (signal?: AbortSignal) => Promise<RemoteResult<TariffStatus>>
-    createTask: (workspaceId: string, request: CreateTaskRequest, signal?: AbortSignal) => Promise<RemoteResult<TaskCreationConfirmation>>
-    defaultStepPrompt: (workspaceId: string, taskId: string, stepId: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
-    deleteRole: (workspaceId: string, id: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<void>>
-    deleteStepMaterials: (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
-    goToStep: (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
-    material: (workspaceId: string, path: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
-    materials: (workspaceId: string, taskId: string | null, signal?: AbortSignal) => Promise<RemoteResult<MaterialGroup[]>>
+    createTask: (workspaceId: string, mainDirectory: string, request: CreateTaskRequest, signal?: AbortSignal) => Promise<RemoteResult<TaskCreationConfirmation>>
+    defaultStepPrompt: (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
+    deleteRole: (workspaceId: string, mainDirectory: string, id: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<void>>
+    deleteStepMaterials: (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
+    goToStep: (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
+    material: (workspaceId: string, mainDirectory: string, path: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
+    materials: (workspaceId: string, mainDirectory: string, taskId: string | null, signal?: AbortSignal) => Promise<RemoteResult<MaterialGroup[]>>
     mcpPanelChanges: (signal?: AbortSignal) => RemoteStreamHandle<McpPanelSnapshot, never>
-    prepare: (workspaceId: string, request: InitializeProjectRequest, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
-    project: (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
-    projectRules: (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
-    projects: (signal?: AbortSignal) => Promise<RemoteResult<ProjectPresence[]>>
+    openTaskAssistant: (workspaceId: string, mainDirectory: string, clientId: string, title: string, signal?: AbortSignal) => Promise<RemoteResult<AssistantOpenResult>>
+    prepare: (workspaceId: string, mainDirectory: string, request: InitializeProjectRequest, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
+    project: (workspaceId: string, mainDirectory: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
+    projectRules: (workspaceId: string, mainDirectory: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
+    projects: (signal?: AbortSignal) => Promise<RemoteResult<(ProjectPresence & { mainDirectory: string; })[]>>
     readEdtMcpSkills: () => Promise<RemoteResult<BundledEdtMcpSkill[]>>
     readMcpProfile: (actionId?: string) => Promise<RemoteResult<McpProfileView>>
-    reopenTask: (workspaceId: string, taskId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
-    returnStep: (workspaceId: string, taskId: string, fromStepId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
-    run: (workspaceId: string, taskId: string, runId: string | null, attemptId: string | null, expectedWorkspaceId: string | null, messageRef: MessageRef | null, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<RunObservation>>>
-    saveMaterial: (workspaceId: string, path: string, text: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<MaterialDocument>>>
-    saveProcess: (workspaceId: string, id: string, definition: ProcessDefinition, version: string | null, templateLanguage: ProcessTemplateLanguage | null, signal?: AbortSignal) => Promise<RemoteResult<ProcessDocument>>
-    saveRole: (workspaceId: string, id: string, text: string, version: string | null, signal?: AbortSignal) => Promise<RemoteResult<RoleDocument>>
-    setStepModel: (workspaceId: string, taskId: string, stepId: string, model: RunModel, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
-    settings: (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectSettings>>
-    skipStep: (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
-    startStep: (workspaceId: string, taskId: string, stepId: string, model: RunModel | null, attemptId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<RunObservation>>>
-    statistics: (workspaceId: string, taskId: string, sessionId: string | null, includeCost: boolean | undefined, signal?: AbortSignal) => Promise<RemoteResult<ExecutionStatistics>>
+    reopenTask: (workspaceId: string, mainDirectory: string, taskId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
+    returnStep: (workspaceId: string, mainDirectory: string, taskId: string, fromStepId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
+    run: (workspaceId: string, mainDirectory: string, taskId: string, runId: string | null, attemptId: string | null, expectedWorkspaceId: string | null, messageRef: MessageRef | null, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<RunObservation>>>
+    saveMaterial: (workspaceId: string, mainDirectory: string, path: string, text: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<MaterialDocument>>>
+    saveProcess: (workspaceId: string, mainDirectory: string, id: string, definition: ProcessDefinition, version: string | null, templateLanguage: ProcessTemplateLanguage | null, signal?: AbortSignal) => Promise<RemoteResult<ProcessDocument>>
+    saveRole: (workspaceId: string, mainDirectory: string, id: string, text: string, version: string | null, signal?: AbortSignal) => Promise<RemoteResult<RoleDocument>>
+    setStepModel: (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, model: RunModel, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
+    settings: (workspaceId: string, mainDirectory: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectSettings>>
+    skipStep: (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
+    startStep: (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, model: RunModel | null, attemptId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<RunObservation>>>
+    statistics: (workspaceId: string, mainDirectory: string, taskId: string, sessionId: string | null, includeCost: boolean | undefined, signal?: AbortSignal) => Promise<RemoteResult<ExecutionStatistics>>
     status: () => Promise<RemoteResult<string>>
-    stepPrompt: (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<string>>
-    task: (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<TaskSnapshot>>
+    stepPrompt: (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<string>>
+    task: (workspaceId: string, mainDirectory: string, signal?: AbortSignal) => Promise<RemoteResult<TaskSnapshot>>
+    taskAssistantChanges: (clientId: string, signal?: AbortSignal) => RemoteStreamHandle<AssistantChange, never>
   }
   interface TypertRemoteMap {
     'aicraft/changeMcpProfile': (action: McpProfileAction) => Promise<RemoteResult<McpProfileView>>
-    'aicraft/changes': (workspaceId: string, taskId: string | null, signal?: AbortSignal) => RemoteStreamHandle<ProjectChange, never>
-    'aicraft/closeTask': (workspaceId: string, taskId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
-    'aicraft/completeStep': (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
+    'aicraft/changes': (workspaceId: string, mainDirectory: string, taskId: string | null, signal?: AbortSignal) => RemoteStreamHandle<ProjectChange, never>
+    'aicraft/closeTask': (workspaceId: string, mainDirectory: string, taskId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
+    'aicraft/completeStep': (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
     'aicraft/costStatus': (signal?: AbortSignal) => Promise<RemoteResult<TariffStatus>>
-    'aicraft/createTask': (workspaceId: string, request: CreateTaskRequest, signal?: AbortSignal) => Promise<RemoteResult<TaskCreationConfirmation>>
-    'aicraft/defaultStepPrompt': (workspaceId: string, taskId: string, stepId: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
-    'aicraft/deleteRole': (workspaceId: string, id: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<void>>
-    'aicraft/deleteStepMaterials': (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
-    'aicraft/goToStep': (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
-    'aicraft/material': (workspaceId: string, path: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
-    'aicraft/materials': (workspaceId: string, taskId: string | null, signal?: AbortSignal) => Promise<RemoteResult<MaterialGroup[]>>
+    'aicraft/createTask': (workspaceId: string, mainDirectory: string, request: CreateTaskRequest, signal?: AbortSignal) => Promise<RemoteResult<TaskCreationConfirmation>>
+    'aicraft/defaultStepPrompt': (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
+    'aicraft/deleteRole': (workspaceId: string, mainDirectory: string, id: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<void>>
+    'aicraft/deleteStepMaterials': (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
+    'aicraft/goToStep': (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
+    'aicraft/material': (workspaceId: string, mainDirectory: string, path: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
+    'aicraft/materials': (workspaceId: string, mainDirectory: string, taskId: string | null, signal?: AbortSignal) => Promise<RemoteResult<MaterialGroup[]>>
     'aicraft/mcpPanelChanges': (signal?: AbortSignal) => RemoteStreamHandle<McpPanelSnapshot, never>
-    'aicraft/prepare': (workspaceId: string, request: InitializeProjectRequest, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
-    'aicraft/project': (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
-    'aicraft/projectRules': (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
-    'aicraft/projects': (signal?: AbortSignal) => Promise<RemoteResult<ProjectPresence[]>>
+    'aicraft/openTaskAssistant': (workspaceId: string, mainDirectory: string, clientId: string, title: string, signal?: AbortSignal) => Promise<RemoteResult<AssistantOpenResult>>
+    'aicraft/prepare': (workspaceId: string, mainDirectory: string, request: InitializeProjectRequest, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
+    'aicraft/project': (workspaceId: string, mainDirectory: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
+    'aicraft/projectRules': (workspaceId: string, mainDirectory: string, signal?: AbortSignal) => Promise<RemoteResult<MaterialDocument>>
+    'aicraft/projects': (signal?: AbortSignal) => Promise<RemoteResult<(ProjectPresence & { mainDirectory: string; })[]>>
     'aicraft/readEdtMcpSkills': () => Promise<RemoteResult<BundledEdtMcpSkill[]>>
     'aicraft/readMcpProfile': (actionId?: string) => Promise<RemoteResult<McpProfileView>>
-    'aicraft/reopenTask': (workspaceId: string, taskId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
-    'aicraft/returnStep': (workspaceId: string, taskId: string, fromStepId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
-    'aicraft/run': (workspaceId: string, taskId: string, runId: string | null, attemptId: string | null, expectedWorkspaceId: string | null, messageRef: MessageRef | null, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<RunObservation>>>
-    'aicraft/saveMaterial': (workspaceId: string, path: string, text: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<MaterialDocument>>>
-    'aicraft/saveProcess': (workspaceId: string, id: string, definition: ProcessDefinition, version: string | null, templateLanguage: ProcessTemplateLanguage | null, signal?: AbortSignal) => Promise<RemoteResult<ProcessDocument>>
-    'aicraft/saveRole': (workspaceId: string, id: string, text: string, version: string | null, signal?: AbortSignal) => Promise<RemoteResult<RoleDocument>>
-    'aicraft/setStepModel': (workspaceId: string, taskId: string, stepId: string, model: RunModel, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
-    'aicraft/settings': (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectSettings>>
-    'aicraft/skipStep': (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
-    'aicraft/startStep': (workspaceId: string, taskId: string, stepId: string, model: RunModel | null, attemptId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<RunObservation>>>
-    'aicraft/statistics': (workspaceId: string, taskId: string, sessionId: string | null, includeCost: boolean | undefined, signal?: AbortSignal) => Promise<RemoteResult<ExecutionStatistics>>
+    'aicraft/reopenTask': (workspaceId: string, mainDirectory: string, taskId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
+    'aicraft/returnStep': (workspaceId: string, mainDirectory: string, taskId: string, fromStepId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
+    'aicraft/run': (workspaceId: string, mainDirectory: string, taskId: string, runId: string | null, attemptId: string | null, expectedWorkspaceId: string | null, messageRef: MessageRef | null, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<RunObservation>>>
+    'aicraft/saveMaterial': (workspaceId: string, mainDirectory: string, path: string, text: string, version: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<MaterialDocument>>>
+    'aicraft/saveProcess': (workspaceId: string, mainDirectory: string, id: string, definition: ProcessDefinition, version: string | null, templateLanguage: ProcessTemplateLanguage | null, signal?: AbortSignal) => Promise<RemoteResult<ProcessDocument>>
+    'aicraft/saveRole': (workspaceId: string, mainDirectory: string, id: string, text: string, version: string | null, signal?: AbortSignal) => Promise<RemoteResult<RoleDocument>>
+    'aicraft/setStepModel': (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, model: RunModel, signal?: AbortSignal) => Promise<RemoteResult<ProjectView>>
+    'aicraft/settings': (workspaceId: string, mainDirectory: string, signal?: AbortSignal) => Promise<RemoteResult<ProjectSettings>>
+    'aicraft/skipStep': (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<TaskChangeConfirmation>>>
+    'aicraft/startStep': (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, model: RunModel | null, attemptId: string, signal?: AbortSignal) => Promise<RemoteResult<OperationResult<RunObservation>>>
+    'aicraft/statistics': (workspaceId: string, mainDirectory: string, taskId: string, sessionId: string | null, includeCost: boolean | undefined, signal?: AbortSignal) => Promise<RemoteResult<ExecutionStatistics>>
     'aicraft/status': () => Promise<RemoteResult<string>>
-    'aicraft/stepPrompt': (workspaceId: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<string>>
-    'aicraft/task': (workspaceId: string, signal?: AbortSignal) => Promise<RemoteResult<TaskSnapshot>>
+    'aicraft/stepPrompt': (workspaceId: string, mainDirectory: string, taskId: string, stepId: string, signal?: AbortSignal) => Promise<RemoteResult<string>>
+    'aicraft/task': (workspaceId: string, mainDirectory: string, signal?: AbortSignal) => Promise<RemoteResult<TaskSnapshot>>
+    'aicraft/taskAssistantChanges': (clientId: string, signal?: AbortSignal) => RemoteStreamHandle<AssistantChange, never>
   }
   interface TypertRemoteNamespaceMap {
     'aicraft': TypertRemoteNamespace$61696372616674
@@ -85,38 +89,40 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
 
 export declare const TYPERT_REMOTE: TypertRemoteInfo<{
   readonly 'aicraft/changeMcpProfile': TypertRemoteMethod<{ readonly 'action': McpProfileAction }, McpProfileView>
-  readonly 'aicraft/changes': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string | null }, ProjectChange, 'stream'>
-  readonly 'aicraft/closeTask': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string }, OperationResult<TaskChangeConfirmation>>
-  readonly 'aicraft/completeStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'stepId': string }, OperationResult<TaskChangeConfirmation>>
+  readonly 'aicraft/changes': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string | null }, ProjectChange, 'stream'>
+  readonly 'aicraft/closeTask': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string }, OperationResult<TaskChangeConfirmation>>
+  readonly 'aicraft/completeStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string; readonly 'stepId': string }, OperationResult<TaskChangeConfirmation>>
   readonly 'aicraft/costStatus': TypertRemoteMethod<{  }, TariffStatus>
-  readonly 'aicraft/createTask': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'request': CreateTaskRequest }, TaskCreationConfirmation>
-  readonly 'aicraft/defaultStepPrompt': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'stepId': string; readonly 'version': string }, MaterialDocument>
-  readonly 'aicraft/deleteRole': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'id': string; readonly 'version': string }, void>
-  readonly 'aicraft/deleteStepMaterials': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'stepId': string }, ProjectView>
-  readonly 'aicraft/goToStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'stepId': string }, OperationResult<TaskChangeConfirmation>>
-  readonly 'aicraft/material': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'path': string }, MaterialDocument>
-  readonly 'aicraft/materials': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string | null }, MaterialGroup[]>
+  readonly 'aicraft/createTask': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'request': CreateTaskRequest }, TaskCreationConfirmation>
+  readonly 'aicraft/defaultStepPrompt': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string; readonly 'stepId': string; readonly 'version': string }, MaterialDocument>
+  readonly 'aicraft/deleteRole': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'id': string; readonly 'version': string }, void>
+  readonly 'aicraft/deleteStepMaterials': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string; readonly 'stepId': string }, ProjectView>
+  readonly 'aicraft/goToStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string; readonly 'stepId': string }, OperationResult<TaskChangeConfirmation>>
+  readonly 'aicraft/material': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'path': string }, MaterialDocument>
+  readonly 'aicraft/materials': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string | null }, MaterialGroup[]>
   readonly 'aicraft/mcpPanelChanges': TypertRemoteMethod<{  }, McpPanelSnapshot, 'stream'>
-  readonly 'aicraft/prepare': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'request': InitializeProjectRequest }, ProjectView>
-  readonly 'aicraft/project': TypertRemoteMethod<{ readonly 'workspaceId': string }, ProjectView>
-  readonly 'aicraft/projectRules': TypertRemoteMethod<{ readonly 'workspaceId': string }, MaterialDocument>
-  readonly 'aicraft/projects': TypertRemoteMethod<{  }, ProjectPresence[]>
+  readonly 'aicraft/openTaskAssistant': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'clientId': string; readonly 'title': string }, AssistantOpenResult>
+  readonly 'aicraft/prepare': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'request': InitializeProjectRequest }, ProjectView>
+  readonly 'aicraft/project': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string }, ProjectView>
+  readonly 'aicraft/projectRules': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string }, MaterialDocument>
+  readonly 'aicraft/projects': TypertRemoteMethod<{  }, (ProjectPresence & { mainDirectory: string; })[]>
   readonly 'aicraft/readEdtMcpSkills': TypertRemoteMethod<{  }, BundledEdtMcpSkill[]>
   readonly 'aicraft/readMcpProfile': TypertRemoteMethod<{ readonly 'actionId'?: string }, McpProfileView>
-  readonly 'aicraft/reopenTask': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string }, OperationResult<TaskChangeConfirmation>>
-  readonly 'aicraft/returnStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'fromStepId': string; readonly 'stepId': string }, OperationResult<TaskChangeConfirmation>>
-  readonly 'aicraft/run': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'runId': string | null; readonly 'attemptId': string | null; readonly 'expectedWorkspaceId': string | null; readonly 'messageRef': MessageRef | null }, OperationResult<RunObservation>>
-  readonly 'aicraft/saveMaterial': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'path': string; readonly 'text': string; readonly 'version': string }, OperationResult<MaterialDocument>>
-  readonly 'aicraft/saveProcess': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'id': string; readonly 'definition': ProcessDefinition; readonly 'version': string | null; readonly 'templateLanguage': ProcessTemplateLanguage | null }, ProcessDocument>
-  readonly 'aicraft/saveRole': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'id': string; readonly 'text': string; readonly 'version': string | null }, RoleDocument>
-  readonly 'aicraft/setStepModel': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'stepId': string; readonly 'model': RunModel }, ProjectView>
-  readonly 'aicraft/settings': TypertRemoteMethod<{ readonly 'workspaceId': string }, ProjectSettings>
-  readonly 'aicraft/skipStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'stepId': string }, OperationResult<TaskChangeConfirmation>>
-  readonly 'aicraft/startStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'stepId': string; readonly 'model': RunModel | null; readonly 'attemptId': string }, OperationResult<RunObservation>>
-  readonly 'aicraft/statistics': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'sessionId': string | null; readonly 'includeCost'?: boolean | undefined }, ExecutionStatistics>
+  readonly 'aicraft/reopenTask': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string }, OperationResult<TaskChangeConfirmation>>
+  readonly 'aicraft/returnStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string; readonly 'fromStepId': string; readonly 'stepId': string }, OperationResult<TaskChangeConfirmation>>
+  readonly 'aicraft/run': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string; readonly 'runId': string | null; readonly 'attemptId': string | null; readonly 'expectedWorkspaceId': string | null; readonly 'messageRef': MessageRef | null }, OperationResult<RunObservation>>
+  readonly 'aicraft/saveMaterial': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'path': string; readonly 'text': string; readonly 'version': string }, OperationResult<MaterialDocument>>
+  readonly 'aicraft/saveProcess': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'id': string; readonly 'definition': ProcessDefinition; readonly 'version': string | null; readonly 'templateLanguage': ProcessTemplateLanguage | null }, ProcessDocument>
+  readonly 'aicraft/saveRole': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'id': string; readonly 'text': string; readonly 'version': string | null }, RoleDocument>
+  readonly 'aicraft/setStepModel': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string; readonly 'stepId': string; readonly 'model': RunModel }, ProjectView>
+  readonly 'aicraft/settings': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string }, ProjectSettings>
+  readonly 'aicraft/skipStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string; readonly 'stepId': string }, OperationResult<TaskChangeConfirmation>>
+  readonly 'aicraft/startStep': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string; readonly 'stepId': string; readonly 'model': RunModel | null; readonly 'attemptId': string }, OperationResult<RunObservation>>
+  readonly 'aicraft/statistics': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string; readonly 'sessionId': string | null; readonly 'includeCost'?: boolean | undefined }, ExecutionStatistics>
   readonly 'aicraft/status': TypertRemoteMethod<{  }, string>
-  readonly 'aicraft/stepPrompt': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'taskId': string; readonly 'stepId': string }, string>
-  readonly 'aicraft/task': TypertRemoteMethod<{ readonly 'workspaceId': string }, TaskSnapshot>
+  readonly 'aicraft/stepPrompt': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string; readonly 'taskId': string; readonly 'stepId': string }, string>
+  readonly 'aicraft/task': TypertRemoteMethod<{ readonly 'workspaceId': string; readonly 'mainDirectory': string }, TaskSnapshot>
+  readonly 'aicraft/taskAssistantChanges': TypertRemoteMethod<{ readonly 'clientId': string }, AssistantChange, 'stream'>
 }>
 export default TYPERT_REMOTE
 //# sourceMappingURL=typert.remote-client.d.ts.map

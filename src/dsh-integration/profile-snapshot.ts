@@ -2,6 +2,8 @@
  * FILE: plugin/src/dsh-integration/profile-snapshot.ts
  * DESCRIPTION: Share profile read and write facts without exposing native services
  */
+import type { ProjectSelection } from './project-selection.ts'
+
 export type NativePreference = 'light' | 'dark' | 'system'
 
 export interface ProfileSnapshot {
@@ -20,4 +22,16 @@ export interface ProfileSnapshot {
 export interface AppearanceSnapshot extends ProfileSnapshot {
   oneCDark?: boolean
   nativePreference?: NativePreference
+}
+
+/** Independent selection read and write facts on the shared namespace revision.*/
+export interface ProjectSelectionSnapshot extends ProfileSnapshot {
+  selection?: ProjectSelection
+  attemptedSelection?: ProjectSelection
+}
+
+/** Cost has its own read and write outcomes, independent of the native theme namespace.*/
+export interface CostPreferenceSnapshot extends ProfileSnapshot {
+  enabled?: boolean
+  epoch: number
 }

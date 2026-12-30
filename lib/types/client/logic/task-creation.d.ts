@@ -1,10 +1,15 @@
 /**
- * FILE: plugin/src/client/task-creation.ts
+ * FILE: plugin/src/client/logic/task-creation.ts
  * DESCRIPTION: Retain each creation attempt independently of project snapshots
  */
-import type { Notice } from './messages.ts';
+import type { Notice } from '../notice.ts';
 import type { CreateTaskRequest, TaskCreationConfirmation } from 'dsh-aicraft/types';
-/** Local attempt identity and its separately read result. */
+/** Create a task through the shared server operation.*/
+export interface TaskCreationPorts {
+    createTask(workspaceId: string, request: CreateTaskRequest): Promise<TaskCreationConfirmation>;
+}
+/** Local attempt identity, its admission hold and separately read result.
+ */
 export interface TaskCreationAttempt {
     workspaceId: string;
     taskIdentifier: string;
@@ -14,13 +19,20 @@ export interface TaskCreationAttempt {
     confirmation: TaskCreationConfirmation | null;
     reason: Notice | null;
     check: TaskCreationCheck | null;
+    blockedByOpenTasks?: boolean;
 }
-/** Preserve the Remote failure code and payload supplied by the generated adapter. */
-export declare function isCreationRefusal(error: unknown, taskIdentifier: string): boolean;
+/** Accept a restriction only from the typed refusal for the submitted task.
+ */
+export declare function creationRefusal(error: unknown, taskIdentifier: string): {
+    taskIdentifier: string;
+    outcome: "not-created";
+    blockedByOpenTasks?: true;
+    uiMessage?: UiMessage;
+} | undefined;
 /** Find the most recent attempt without discarding earlier project/task pairs. */
 export declare function latestCreation(attempts: Record<string, TaskCreationAttempt>, workspaceId: string): TaskCreationAttempt | undefined;
-import { type UiMessage } from '../ui-message.ts';
-import type { ProjectView, TaskCreationCheck } from '../dsh-integration/types.ts';
+import { type UiMessage } from '../../ui-message.ts';
+import type { ProjectView, TaskCreationCheck } from '../../dsh-integration/types.ts';
 /**
  * Interpret an explicit fresh read in its original workspace, including closed tasks.
  */
@@ -30,8 +42,12 @@ type CreationResult = {
     outcome: 'created';
     confirmation: TaskCreationConfirmation;
 } | {
-    outcome: 'unknown' | 'not-created';
+    outcome: 'unknown';
     reason: Notice;
+} | {
+    outcome: 'not-created';
+    reason: Notice;
+    blockedByOpenTasks: boolean;
 };
 /** Identify attempts still awaiting a usable project read.*/
 export declare function awaitingCreation(attempt?: TaskCreationAttempt): boolean;

@@ -2,7 +2,10 @@
  * FILE: plugin/src/dsh-integration/file-write.ts
  * DESCRIPTION: Confirm one DSH file write without repeating an uncertain publication
  */
+import { withSourceAccess, type SourceAccess } from './source-access.ts'
 import type { FileSystem, FsVersion, FsTarget, FsWriteIntent } from '@deepseek-ai/dsh-fs'
+
+type ProjectWriteAccess = { mode: 'workspace-write'; workspaceRoot: string }
 
 /** Classify established DSH refusals without interpreting error messages.
  */
@@ -24,7 +27,7 @@ export async function writeConfirmed(
   text: string,
   intent: FsWriteIntent,
   signal: AbortSignal | undefined,
-  access: Parameters<FileSystem['writeText']>[4],
+  access: ProjectWriteAccess,
   options: {
     readSignal?: AbortSignal
     verify?: (read: (limit?: number) => Promise<void>) => Promise<FsVersion>
@@ -33,7 +36,7 @@ export async function writeConfirmed(
 ): Promise<{ version: FsVersion | undefined }> {
   const prepared = new TextEncoder().encode(text)
   try {
-    const result = await fs.writeText(target, text, intent, signal, access)
+    const result = await writeProjectText(fs, target, text, intent, signal, access)
     return { version: result.version }
   } catch (error) {
     const category = fileWriteRefusal(error)
@@ -52,4 +55,11 @@ export async function writeConfirmed(
       return { version }
     } catch { throw error }
   }
+}
+
+/** Publish through DSH without overlapping a guarded read in this project.
+ */
+export function writeProjectText(fs: FileSystem, target: FsTarget, text: string, intent: FsWriteIntent,
+  signal: AbortSignal | undefined, access: ProjectWriteAccess, owner?: SourceAccess) {
+  return withSourceAccess(fs, access.workspaceRoot, signal, () => fs.writeText(target, text, intent, signal, access), owner)
 }

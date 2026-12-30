@@ -9,4 +9,4 @@ import type { ProjectView } from './types.ts';
 /**
  * Composition callback supplied by the server integration.
  */
-export type ProjectReader = (fs: FileSystem, subprocess: Subprocess, cwd: string, config: ProjectConfig, signal: AbortSignal) => Promise<ProjectView>;
+export type ProjectReader = (fs: FileSystem, subprocess: Subprocess, cwd: string, config: ProjectConfig, signal: AbortSignal, purpose?: 'creation') => Promise<ProjectView>;

@@ -1,16 +1,11 @@
+import type { ProcessSettingsModel } from './logic/process-settings-model.ts';
+import { type RoleInputs } from './logic/role-settings-model.ts';
 import type { Translator } from './messages.ts';
-import type { RoleDocument } from '../types.ts';
-interface Props {
+interface Props extends RoleInputs {
     t: Translator;
-    workspaceId: string;
-    roles: RoleDocument[];
-    save(workspaceId: string, id: string, text: string, version: string | null): Promise<RoleDocument>;
-    remove(workspaceId: string, id: string, version: string): Promise<void>;
-    reload(): Promise<RoleDocument[]>;
-    updated(roles: RoleDocument[]): void;
-    status(active: boolean): void;
+    process: ProcessSettingsModel;
 }
 /** Shared role instructions and confirmed deletion, without changing process drafts.
  */
-export declare function RolesSettings({ t, workspaceId, roles, save, remove, reload, updated, status }: Props): import("react").JSX.Element;
+export declare function RolesSettings({ t, process, ...inputs }: Props): import("react").JSX.Element;
 export {};

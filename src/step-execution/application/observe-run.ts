@@ -53,9 +53,12 @@ export async function observeRun(store: RunStore, reader: ConversationReader, co
     return { operationStatus: 'confirmed', value: await reader.observe(context, run, signal, messageRef) }
   } catch (error) {
     const problem = operationProblem(context, error)
-    return error instanceof OperationRefusal ? { operationStatus: 'rejected', problem }
-      : { operationStatus: 'unknown', problem,
-        verification: { ...verification(context, taskId, selector), workspaceId: expectedWorkspaceId ?? context.workspaceId },
-        ...(lastConfirmedState === undefined ? {} : { lastConfirmedState }) }
+    // A changed history gives no evidence about the outcome of the requested attempt.
+    if (error instanceof OperationRefusal && (lastConfirmedState || error.code !== 'version-conflict')) {
+      return { operationStatus: 'rejected', problem }
+    }
+    return { operationStatus: 'unknown', problem: { ...problem, code: 'outcome-unknown' },
+      verification: { ...verification(context, taskId, selector), workspaceId: expectedWorkspaceId ?? context.workspaceId },
+      ...(lastConfirmedState === undefined ? {} : { lastConfirmedState }) }
   }
 }

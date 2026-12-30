@@ -6,7 +6,8 @@ import { useSyncExternalStore } from 'react'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ProfileSettings } from '../dsh-integration/appearance-settings.tsx'
 import type { LocaleSource } from '../dsh-integration/client-locale.tsx'
-import { notice, noticeText } from './messages.ts'
+import { noticeText } from './messages.ts'
+import { notice } from './notice.ts'
 
 /** Show the effective cost preference and report save and read outcomes independently.
  */

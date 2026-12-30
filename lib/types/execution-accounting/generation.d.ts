@@ -7,10 +7,10 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session/types';
 import type { UiMessage } from '../ui-message.ts';
 import type { GenerationSpeed } from './types.ts';
 declare const reasonSchema: z.ZodEnum<{
+    first: "first";
     output: "output";
     route: "route";
     boundary: "boundary";
-    first: "first";
 }>;
 export declare const ownGenerationSchema: z.ZodObject<{
     route: z.ZodNullable<z.ZodObject<{
@@ -36,17 +36,17 @@ export declare const ownGenerationSchema: z.ZodObject<{
         durationMs: z.ZodNumber;
         samples: z.ZodNumber;
         reasons: z.ZodArray<z.ZodEnum<{
+            first: "first";
             output: "output";
             route: "route";
             boundary: "boundary";
-            first: "first";
         }>>;
     }, z.core.$strip>>;
     reasons: z.ZodArray<z.ZodEnum<{
+        first: "first";
         output: "output";
         route: "route";
         boundary: "boundary";
-        first: "first";
     }>>;
 }, z.core.$strip>;
 export type OwnGeneration = z.infer<typeof ownGenerationSchema>;

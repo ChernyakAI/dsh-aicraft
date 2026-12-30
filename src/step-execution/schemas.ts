@@ -23,6 +23,15 @@ export const modelAssignmentSchema = z.object({
   reasoningEffort: z.string().trim().min(1).nullable().default(null),
 })
 
+const identifier = z.string().regex(/\S/)
+
+/** Validate the exact preparation record without normalizing the stored values.
+ */
+export const preparationSchema = z.strictObject({
+  sessionId: identifier, startedAt: z.iso.datetime(),
+  model: z.strictObject({ provider: identifier, model: identifier, reasoningEffort: identifier.nullable() }),
+})
+
 const dispatchReasonCodeSchema = z.enum(['invalid-input', 'access-denied', 'not-found', 'state-conflict',
   'version-conflict', 'dependency-unavailable'])
 
@@ -55,5 +64,5 @@ export const runSchema = z.object({
   if (run.dispatch?.phase === 'accepted' && !run.dispatch.messageId) ctx.addIssue({ code: 'custom', message: 'Accepted dispatch requires its native message ID' , params: { uiMessage: { key: 'constraintAcceptedDispatchRequiresItsNativeMessageID' } } })
   if (run.initialTurn?.messageId != null && run.dispatch?.messageId != null && run.initialTurn.messageId !== run.dispatch.messageId) ctx.addIssue({ code: 'custom', message: 'Initial native message links must agree' , params: { uiMessage: { key: 'constraintInitialNativeMessageLinksMustAgree' } } })
   if (run.executionBackend?.kind === 'spawn-in-process' && (!run.callerSessionId || run.executionBackend.providerName !== 'spawn')) ctx.addIssue({ code: 'custom', message: 'Native child execution requires its actual caller and exact spawn backend' , params: { uiMessage: { key: 'constraintNativeChildExecutionRequiresItsActualCallerAndExactSpawnBackend' } } })
-  if (run.executionBackend?.kind === 'standalone' && run.callerSessionId != null) ctx.addIssue({ code: 'custom', message: 'Standalone panel runs do not acquire a guessed caller' , params: { uiMessage: { key: 'constraintStandalonePanelRunsDoNotAcquireAGuessedCaller' } } })
+  if (run.executionBackend?.kind === 'standalone' && (run.executionBackend.providerName !== null || (run.callerSessionId !== null && (!run.callerSessionId || !run.initialTurn?.messageId)))) ctx.addIssue({ code: 'custom', message: 'Standalone execution requires no backend provider and a prepared message ID when initiated by an agent' , params: { uiMessage: { key: 'constraintStandaloneExecutionLinks' } } })
 })

@@ -6,18 +6,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SettingsNamespaceView } from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-settings/types'
+import { assistantValues, type AssistantMutation, type AssistantSnapshot, type AssistantWrite, type AssistantVersion } from './assistant-profile.ts'
 import type { ProjectSelection } from './project-selection.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
-import type { AppearanceSnapshot, NativePreference, ProfileSnapshot } from './profile-snapshot.ts'
+import type { AppearanceSnapshot, CostPreferenceSnapshot, NativePreference, ProjectSelectionSnapshot } from './profile-snapshot.ts'
 
 type PreferenceKey = 'oneCDark' | 'calculateDeepSeekCost' | 'projectSelection'
-
-export type { ProjectSelection } from './project-selection.ts'
-/** Independent selection read and write facts on the shared namespace revision.*/
-export interface ProjectSelectionSnapshot extends ProfileSnapshot {
-  selection?: ProjectSelection
-  attemptedSelection?: ProjectSelection
-}
 
 /** Validate native profile data without interpreting an error as a first visit.*/
 function selectionValue(value: unknown): ProjectSelection | undefined {
@@ -33,12 +27,6 @@ function sameSelection(a: unknown, b: unknown): boolean {
   return JSON.stringify(selectionValue(a)) === JSON.stringify(selectionValue(b))
 }
 
-/** Cost has its own read and write outcomes, independent of the native theme namespace.*/
-export interface CostPreferenceSnapshot extends ProfileSnapshot {
-  enabled?: boolean
-  epoch: number
-}
-
 const initialCostPreference: CostPreferenceSnapshot = Object.freeze({
   status: 'loading', generation: 0, epoch: 0, writable: false, writeOutcome: 'idle', reconciled: false,
 })
@@ -49,6 +37,8 @@ const initialCostPreference: CostPreferenceSnapshot = Object.freeze({
 export class ProfileSettings {
   private state: AppearanceSnapshot = Object.freeze({ status: 'loading', generation: 0, writable: false,
     writeOutcome: 'idle', reconciled: false })
+  private assistant: AssistantSnapshot = Object.freeze({ status: 'loading', generation: 0, writable: false })
+  private assistantTrusted = true
   private cost = initialCostPreference
   private selection: ProjectSelectionSnapshot = Object.freeze({ status: 'loading', generation: 0, writable: false, writeOutcome: 'idle', reconciled: false })
   private listeners = new Set<() => void>()
@@ -81,6 +71,93 @@ export class ProfileSettings {
   getCostSnapshot = (): CostPreferenceSnapshot => this.cost
   /** Read selection facts independently of theme and cost.*/
   getProjectSelectionSnapshot = (): ProjectSelectionSnapshot => this.selection
+  /** Observe profile values even without a selected project.*/
+  getAssistantSnapshot = (): AssistantSnapshot => this.assistant
+
+  /** Share the existing revision gate and subscribers while retaining an independent read failure.
+   */
+  private publishAssistant(value: Omit<AssistantSnapshot, 'generation'>): void {
+    if (!this.alive) return
+    const generation = this.state.generation
+    if (value.status === 'ready' && this.assistant.status === 'ready' && generation === this.assistant.generation
+      && value.revision === this.assistant.revision && value.writable === this.assistant.writable) return
+    const reset = generation === this.assistant.generation ? this.assistant.reset : undefined
+    this.assistant = Object.freeze({ ...value, generation, reset })
+    for (const listener of this.listeners) listener()
+  }
+
+  /** Refresh within the same connection. Never interpret a read failure as absent settings.
+   */
+  readAssistant = async () => {
+    const generation = this.state.generation
+    await this.refresh()
+    const { values, revision, readReason, writable } = this.assistant
+    if (!this.alive || generation !== this.state.generation || !values || revision === undefined) {
+      throw readReason ?? withUiMessage(new Error('Assistant profile unavailable'), { key: 'assistantReadFailed' })
+    }
+    return { values, generation, revision, writable }
+  }
+
+  /** Keep reset progress and its outcome across page mounts, independently of profile reads.
+   */
+  private publishReset(reset: AssistantSnapshot['reset']) {
+    this.assistant = Object.freeze({ ...this.assistant, reset })
+    for (const listener of this.listeners) listener()
+  }
+
+  /** Admit a single reset per connection until the write and reconciliation have settled.
+   */
+  writeAssistant = async (version: AssistantVersion, ...action: AssistantMutation): Promise<AssistantWrite> => {
+    if (action[0] !== 'reset') return this.mutateAssistant(version, ...action)
+    if (!this.alive || version.generation !== this.state.generation || this.assistant.reset === 'pending') {
+      return { operationStatus: 'rejected', reason: { key: 'assistantConflict' } }
+    }
+    this.publishReset('pending')
+    const result = await this.mutateAssistant(version, ...action)
+    if (this.alive && version.generation === this.state.generation) {
+      this.publishReset(result.operationStatus === 'confirmed' ? undefined : result)
+    }
+    return result
+  }
+
+  /** Use the draft's original generation and revision, never the latest revision of an unrelated edit.
+   */
+  private async mutateAssistant(version: AssistantVersion, ...[key, value]: AssistantMutation): Promise<AssistantWrite> {
+    const { generation, revision } = version
+    let confirmed = false
+    const changed = withUiMessage(new Error('Assistant settings changed'), { key: 'assistantConflict' })
+    try {
+      if (!this.alive || generation !== this.state.generation || !this.assistant.writable || revision !== this.assistant.revision) {
+        return { operationStatus: 'rejected', reason: this.assistant.readReason ?? changed }
+      }
+      const fields = key === 'reset'
+        ? { assistantModel: { kind: 'unset' }, assistantInstruction: '' }
+        : { [key]: typeof value === 'string' ? value : { ...value } }
+      const ops = Object.entries(fields).map(([field, input]) => ({ op: 'set' as const, path: [field], value: input }))
+      const result = await this.ctx.remote.settings.mutate('aicraft', ops, revision)
+      if (!this.alive || generation !== this.state.generation) throw changed
+      if (!result.ok) {
+        if (result.error.code === 'settings/conflict') return { operationStatus: 'rejected', reason: result.error }
+        throw result.error
+      }
+      const view = result.value
+      const saved = assistantValues(view.value)
+      const model = (view.value as { assistantModel?: object })?.assistantModel
+      if (view.ns !== 'aicraft' || !Number.isSafeInteger(view.revision) || view.revision < revision || !saved
+        || (key === 'reset' ? view.revision === revision || !model || Object.keys(model).length !== 1
+          || saved.assistantModel.kind !== 'unset' || saved.assistantInstruction !== ''
+          : JSON.stringify(saved[key]) !== JSON.stringify(value))) throw changed
+      // An earlier event may have advanced the mirror beyond this exact receipt.
+      if (this.accept(view)) this.mirror.acceptView(view)
+      else if (this.own?.revision === view.revision) throw changed
+      this.assistantTrusted = true
+      this.derive(this.mirror.getSnapshot().view?.writable ?? this.assistant.writable)
+      confirmed = true
+      return { operationStatus: 'confirmed', version: { generation, revision: result.value.revision } }
+    } catch (reason) { return { operationStatus: 'unknown', reason } }
+    finally { if (key !== 'assistantInstruction' && !confirmed) await this.refresh() }
+  }
+
   /** Observe changes until the caller releases its subscription.*/
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -116,6 +193,8 @@ export class ProfileSettings {
     this.costMirrorTrusted = false
     this.selectionMirrorTrusted = false
     this.publish({ generation: this.state.generation + 1, revision: undefined, status: 'loading', writable: false })
+    this.assistantTrusted = false
+    this.publishAssistant({ status: 'loading', writable: false })
     this.publishCost({ generation: this.state.generation, revision: undefined, enabled: undefined, status: 'loading', writable: false })
     this.publishSelection({ generation: this.state.generation, revision: undefined, selection: undefined, status: 'loading', writable: false })
     void this.refresh()
@@ -130,6 +209,8 @@ export class ProfileSettings {
       const current = view.value as typeof previous
       if (['oneCDark', 'calculateDeepSeekCost'].some(key => typeof previous[key as keyof typeof previous] === 'boolean'
         && previous[key as keyof typeof previous] !== current[key as keyof typeof previous])) return false
+      const prior = assistantValues(previous)
+      if (prior && JSON.stringify(prior) !== JSON.stringify(assistantValues(current))) return false
       if (selectionValue(previous.projectSelection) && !sameSelection(previous.projectSelection, current.projectSelection)) return false
     }
     if (view.ns === 'aicraft') this.own = view
@@ -140,6 +221,11 @@ export class ProfileSettings {
    */
   private derive(writable: boolean): void {
     const own = this.own?.value as { oneCDark?: unknown; calculateDeepSeekCost?: unknown; projectSelection?: unknown } | undefined
+    if (this.assistantTrusted) {
+      const values = assistantValues(own)
+      this.publishAssistant(values ? { status: 'ready', values, revision: this.own!.revision, writable }
+        : { status: 'unavailable', writable: false, readReason: { key: 'assistantReadFailed' } })
+    }
     if (this.costMirrorTrusted) {
       if (typeof own?.calculateDeepSeekCost === 'boolean') {
         this.publishCost({ status: 'ready', enabled: own.calculateDeepSeekCost, revision: this.own!.revision, writable, readReason: undefined })
@@ -171,6 +257,8 @@ export class ProfileSettings {
     const snapshot = this.mirror.getSnapshot()
     if (snapshot.error) {
       this.publish({ status: 'unavailable', writable: false, readReason: snapshot.error })
+      this.assistantTrusted = false
+      this.publishAssistant({ status: 'unavailable', writable: false, readReason: snapshot.error })
       this.selectionMirrorTrusted = false
       this.publishSelection({ status: 'unavailable', writable: false, readReason: snapshot.error })
       this.costMirrorTrusted = false
@@ -200,7 +288,7 @@ export class ProfileSettings {
           if (!rows.some(row => row.ns === 'aicraft')) this.own = undefined
           if (!rows.some(row => row.ns === 'ui-theme')) this.native = undefined
           for (const row of rows) if (this.accept(row)) this.mirror.acceptView(row)
-          this.mirrorTrusted = this.costMirrorTrusted = this.selectionMirrorTrusted = true
+          this.mirrorTrusted = this.costMirrorTrusted = this.selectionMirrorTrusted = this.assistantTrusted = true
           this.derive(result.value.writable)
           if (this.state.status === 'ready' && this.state.writeOutcome === 'unknown'
             && readSequence > this.unknownAfterRead.oneCDark) this.publish({ reconciled: true })
@@ -211,6 +299,8 @@ export class ProfileSettings {
         } catch (reason) {
           if (this.alive && generation === this.state.generation) {
             this.publish({ status: 'unavailable', writable: false, readReason: reason })
+            this.assistantTrusted = false
+            this.publishAssistant({ status: 'unavailable', writable: false, readReason: reason })
             this.selectionMirrorTrusted = false
             this.publishSelection({ status: 'unavailable', writable: false, readReason: reason })
             this.costMirrorTrusted = false

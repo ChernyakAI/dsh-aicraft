@@ -1,23 +1,20 @@
+import { ProcessSettingsModel, type ProcessInputs } from './logic/process-settings-model.ts';
+import type { RoleSettingsPorts } from './logic/role-settings-model.ts';
 import type { Translator } from './messages.ts';
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types';
+import type { ModelCatalogPorts } from './logic/model-catalog.ts';
 import { type ReactNode } from 'react';
-import type { ProcessDefinition, ProcessDocument, ProcessTemplateLanguage, ProjectSettings, RoleDocument } from '../types.ts';
-interface Props {
+interface Props extends ProcessInputs {
     t: Translator;
+    editors: Map<string, ProcessSettingsModel>;
     externalRevision: number;
     workspaceId: string;
     back: ReactNode;
-    projectRules(): void;
-    load(workspaceId: string, signal: AbortSignal): Promise<ProjectSettings>;
-    save(workspaceId: string, id: string, definition: ProcessDefinition, version: string | null, templateLanguage: ProcessTemplateLanguage | null): Promise<ProcessDocument>;
-    saveRole(workspaceId: string, id: string, text: string, version: string | null): Promise<RoleDocument>;
-    deleteRole(workspaceId: string, id: string, version: string): Promise<void>;
-    modelCatalog(): Promise<ModelCatalog>;
-    dirtyChanged(dirty: boolean): void;
-    saved(): void;
+    saveRole: RoleSettingsPorts['saveRole'];
+    deleteRole: RoleSettingsPorts['deleteRole'];
+    modelCatalog: ModelCatalogPorts['modelCatalog'];
 }
 /**
  * Form editor for project templates; existing task processes are left intact.
  */
-export declare function ProcessSettings({ t, externalRevision, workspaceId, back, projectRules, load, save, saveRole, deleteRole, modelCatalog, dirtyChanged, saved }: Props): import("react").JSX.Element;
+export declare function ProcessSettings({ t, editors, externalRevision, workspaceId, back, saveRole, deleteRole, modelCatalog, ...inputs }: Props): import("react").JSX.Element;
 export {};

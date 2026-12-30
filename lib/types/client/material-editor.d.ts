@@ -1,3 +1,4 @@
+import { type Notice } from './notice.ts';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client';
 import { type ReactNode } from 'react';
 import type { LocaleSource } from '../dsh-integration/client-locale.tsx';
@@ -14,6 +15,18 @@ export interface MaterialEditorApi {
     save(workspaceId: string, path: string, text: string, version: string, signal: AbortSignal): Promise<OperationResult<MaterialDocument>>;
     resetPrompt?(workspaceId: string, taskId: string, stepId: string, version: string, signal: AbortSignal): Promise<MaterialDocument>;
     saved(workspaceId: string, path: string): void;
+}
+interface Entry {
+    workspaceId: string;
+    workspaceTitle: string;
+    path: string;
+    preview?: MaterialDocument;
+    dirty: boolean;
+    saving: boolean;
+    confirmClose: boolean;
+    status(dirty: boolean, saving: boolean): void;
+    close(): void;
+    keep(): void;
 }
 /**
  * START_METHOD_mountMaterialEditors
@@ -38,3 +51,32 @@ export declare function TaskRequestDialog({ workspaceId, workspaceTitle, taskId,
     save: MaterialEditorApi['save'];
     close(): void;
 }): ReactNode;
+type Draft<V> = {
+    text: string;
+    version: V;
+    readOnly?: boolean;
+    format: 'text' | 'markdown';
+};
+export type EditorOwner = Pick<Entry, 'status' | 'confirmClose' | 'close' | 'keep'>;
+/** Share the editor surface and draft protections without coupling profile revisions to file versions.
+ */
+export declare function MarkdownEditor<V>({ entry, t, title, path, editable: writable, previewOnly, markdown, load, save: persist, reset: restore, readOnly, defaults }: {
+    entry: EditorOwner;
+    t: MaterialEditorApi['t'];
+    title: string;
+    path?: string;
+    editable: boolean;
+    previewOnly?: boolean;
+    markdown: boolean;
+    readOnly?: boolean;
+    load(signal: AbortSignal): Promise<Draft<V>>;
+    save(draft: string, version: V, signal: AbortSignal): Promise<{
+        error: Notice;
+    } | {
+        value: Draft<V>;
+        warning?: Notice;
+    }>;
+    reset?(version: V, signal: AbortSignal): Promise<string>;
+    defaults?(): string;
+}): ReactNode;
+export {};

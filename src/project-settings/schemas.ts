@@ -15,7 +15,9 @@ export const processDraftSchema = z.object({
   steps: z.array(z.object({
     id: z.string().regex(settingsIdPattern),
     title: z.string().min(1),
-    description: z.string().refine(text => text.trim().length > 0, { params: { uiMessage: { key: 'descriptionRequired' } } }).optional(),
+    description: z.string().refine(text => text.trim().length > 0, {
+      message: 'Step description must not be empty.', params: { uiMessage: { key: 'descriptionRequired' } },
+    }).optional(),
     role: z.string().regex(settingsIdPattern),
     model: modelAssignmentSchema.nullable().optional().transform(model => model ?? defaultStepModel()),
   }).passthrough().transform((step) => {
@@ -25,7 +27,7 @@ export const processDraftSchema = z.object({
   })),
 }).passthrough().superRefine((process, ctx) => {
   const ids = process.steps.map(step => step.id)
-  if (new Set(ids).size !== ids.length) ctx.addIssue({ code: 'custom', message: 'Process step IDs must be unique' , params: { uiMessage: { key: 'constraintProcessStepIDsMustBeUnique' } } })
+  if (new Set(ids).size !== ids.length) ctx.addIssue({ code: 'custom', path: ['steps'], message: 'Process step IDs must be unique' , params: { uiMessage: { key: 'constraintProcessStepIDsMustBeUnique' } } })
 })
 
 /** Executable task routes must contain at least one step. */

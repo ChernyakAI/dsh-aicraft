@@ -1,4 +1,4 @@
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types';
+import { type ModelCatalogPorts } from './logic/model-catalog.ts';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client';
 import type { RunModel } from 'dsh-aicraft/types';
 import { type ReactNode } from 'react';
@@ -13,7 +13,7 @@ export declare function StepModelDialog({ stepTitle, disabled, t, modelCatalog, 
     stepTitle: string;
     disabled: boolean;
     t: PropsLocale<'aicraft'>['t'];
-    modelCatalog(): Promise<ModelCatalog>;
+    modelCatalog: ModelCatalogPorts['modelCatalog'];
     close(): void;
     confirm(model: RunModel): void;
     assignment?: boolean;

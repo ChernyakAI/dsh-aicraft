@@ -2,6 +2,7 @@
  * FILE: plugin/src/step-execution/models.ts
  * DESCRIPTION: Save task step model assignments after native validation
  */
+import { OperationRefusal } from '../operation-problem.ts'
 import { writeConfirmed } from '../dsh-integration/file-write.ts'
 import { validate } from '../validation.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
@@ -59,10 +60,14 @@ async function changeAssignment(fs: FileSystem, waitMs: number, isActive: (run: 
     const target = await targetFor(fs, cwd, path, signal)
     const info = await fs.lstat(path, { cwd }, signal)
     if (info && info.type !== 'file') throw diagnosticRejection(withUiMessage(new Error('Task process must be a regular file'), ownMessage({ key: 'reasonTaskProcessMustBeARegularFile' })))
-    const version = info ? (await fs.stat(target, signal))?.version : undefined
-    if (info && !version) throw diagnosticRejection(withUiMessage(new Error('Task process changed while loading; refresh before saving'), ownMessage({ key: 'reasonTaskProcessChangedWhileLoadingRefreshBeforeSaving' })))
-    const state = { ...await readTaskState(fs, cwd, taskId, signal), runs: await readRuns(fs, cwd, taskId, signal) }
-    if (await hasActiveRun(state.runs, isActive)) {
+    const conflict = () => diagnosticRejection(withUiMessage(
+      new OperationRefusal('version-conflict', 'Task process changed while loading; refresh before saving'),
+      ownMessage({ key: 'reasonTaskProcessChangedWhileLoadingRefreshBeforeSaving' })))
+    const state = await readTaskState(fs, cwd, taskId, signal, (source, version) => {
+      if (source === path && version !== info?.version) throw conflict()
+    })
+    const runs = await readRuns(fs, cwd, taskId, signal)
+    if (await hasActiveRun(runs, isActive)) {
       throw diagnosticRejection(withUiMessage(new Error('Wait for the task executor before changing its model'),
         ownMessage({ key: 'reasonWaitForTheTaskExecutorBeforeChangingItsModel' })))
     }
@@ -70,8 +75,9 @@ async function changeAssignment(fs: FileSystem, waitMs: number, isActive: (run: 
     if (index < 0) throw diagnosticRejection(withUiMessage(new Error('Step is missing from the task process'), ownMessage({ key: 'reasonStepIsMissingFromTheTaskProcess' })))
     const step = state.process.steps[index]!
     await change(step)
+    if ((await targetFor(fs, cwd, path, signal)).targetKey !== target.targetKey) throw conflict()
     const content = JSON.stringify(state.process, null, 2) + '\n'
-    await diagnosticPublication(() => writeConfirmed(fs, target, content, info ? { kind: 'replaceIfVersion', version: version! }
+    await diagnosticPublication(() => writeConfirmed(fs, target, content, info ? { kind: 'replaceIfVersion', version: info.version }
       : { kind: 'createIfAbsent' }, signal, { mode: 'workspace-write', workspaceRoot: cwd }, { readSignal: signal }), target, 'writeText')
   }, { waitMs: waitMs })
 

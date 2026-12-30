@@ -1,9 +1,9 @@
-import type { RunDispatch, RunModel, RunRequest, RunView } from '../types.ts';
+import type { LaunchKind, RunDispatch, RunModel, RunRequest, RunView } from '../types.ts';
 export declare const sameModel: (left: RunModel | null, right: RunModel | null) => boolean;
 /**
  * A retry compares the original explicit request, never the current model or prompt.
  */
-export declare function sameAttempt(run: RunView, callerSessionId: string | null, request: RunRequest): boolean;
+export declare function sameAttempt(run: RunView, callerSessionId: string | null, request: RunRequest, kind: LaunchKind): boolean;
 /**
  * Preserve known acceptance and all original links when recording later facts.
  */

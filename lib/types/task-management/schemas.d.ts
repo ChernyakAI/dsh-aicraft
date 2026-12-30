@@ -1,5 +1,6 @@
 import { z } from 'zod';
-/** Agreed task state; process snapshots and executor links live separately. */
+/** Preserve saved identifiers verbatim for directory and process checks.
+ */
 export declare const stateSchema: z.ZodObject<{
     taskType: z.ZodString;
     taskIdentifier: z.ZodString;

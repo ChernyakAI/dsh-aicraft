@@ -5,18 +5,18 @@
 import { writeConfirmed } from '../file-write.ts'
 import { ownMessage, withUiMessage } from '../../ui-message.ts'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { randomUUID, createHash } from 'node:crypto'
 import type { ProjectConfig } from '../config.ts'
-import { createRunStore, readRuns } from '../../step-execution/history.ts'
+import { createRunStore, readHistory, readRuns } from '../../step-execution/history.ts'
 import { inputPrompt } from '../../step-execution/prompts.ts'
 import { startRun } from '../../step-execution/application/start-run.ts'
 import { OperationRefusal } from '../../operation-problem.ts'
 import { observeRun, OperationUncertainty } from '../../step-execution/application/observe-run.ts'
-import type { CallContext, CallerRef, MessageRef, OperationResult, RunModel, RunObservation, RunView } from '../../step-execution/types.ts'
-import { readLaunchStage, readTaskSnapshot, readTaskState, readTaskStates } from '../../task-management/queries.ts'
+import type { CallContext, CallerRef, LaunchKind, MessageRef, OperationResult, RunModel, RunObservation, RunView } from '../../step-execution/types.ts'
+import { readLaunchStage, readTaskSnapshot, readTaskState, readTaskStates, savedProcessFile } from '../../task-management/queries.ts'
 import { currentStepOf } from '../../task-management/state.ts'
-import { readMaterial, targetFor } from '../../work-materials/materials.ts'
+import { readMaterial } from '../../work-materials/materials.ts'
 import { diagnosticEvent, diagnosticOperation, diagnosticPublication } from '../diagnostics.ts'
 import { NativeExecutionRuntime, type LaunchProfile } from './runtime.ts'
 import { NativeWorkObservation } from './activity.ts'
@@ -43,6 +43,12 @@ export class ExecutionApplication {
     this.runtime = new NativeExecutionRuntime(ctx, track, caller, this.work, (context, run) => this.settle(context, run),
       (context, run, signal) => readLaunchStage(this.ctx.fs, context.projectRoot, run.taskId!, run.stepId, signal),
       resolveModel, profileOwner)
+  }
+
+  /** Share native handle disposal with the existing lifecycle owner.
+   */
+  createAssistant(sessionId: string, signal: AbortSignal, create: (owner: AbortSignal) => Promise<AgentHandle>): Promise<AgentHandle> {
+    return this.runtime.createOwned(sessionId, sessionId, signal, create)
   }
 
   /**
@@ -81,13 +87,17 @@ export class ExecutionApplication {
     if (snapshot.kind !== 'task' || snapshot.tasks[0]?.id !== taskId) throw withUiMessage(new OperationRefusal('state-conflict', 'The current task changed or is ambiguous'), ownMessage({ key: 'reasonTheCurrentTaskChangedOrIsAmbiguous' }))
     const state = await readTaskState(this.ctx.fs, context.projectRoot, taskId, signal)
     if (state.status !== 'open' || currentStepOf(state) !== stepId || state.stepStates.find(step => step.id === stepId)?.status !== 'current') throw withUiMessage(new OperationRefusal('state-conflict', 'Only the current running stage can start an executor'), ownMessage({ key: 'reasonOnlyTheCurrentRunningStageCanStartAnExecutor' }))
+    if (context.assistantTaskId !== undefined && (context.assistantTaskId !== taskId || state.process.steps[0]?.id !== stepId)) {
+      throw new OperationRefusal('state-conflict', 'The assistant must launch the first stage of the task it created')
+    }
     return state
   }
 
   /** Assemble project-backed launch preparation and ports for the shared start operation.
    */
   async start(context: CallContext, taskId: string, stepId: string, attemptId: string, modelOverride: RunModel | null,
-    signal: AbortSignal): Promise<OperationResult<RunObservation>> {
+    signal: AbortSignal, kind: LaunchKind, onLaunch?: (run: RunView) => void): Promise<OperationResult<RunObservation>> {
+    let newRun: RunView | undefined
     let originalAssignment: RunModel | undefined
     const currentAssignment = async () => {
       const state = await this.currentState(context, taskId, stepId, signal)
@@ -97,7 +107,7 @@ export class ExecutionApplication {
       }
       return state
     }
-    return startRun({ store: this.store, runtime: this.runtime, reader: this.reader,
+    const result = await startRun({ store: this.store, runtime: this.runtime, reader: this.reader,
       validate: async (_context, _taskId, request, signal) => {
         const state = await currentAssignment()
         const step = state.process.steps.find(step => step.id === request.stepId)
@@ -112,6 +122,8 @@ export class ExecutionApplication {
         if (await this.hasCallerActivity(context, signal)) throw withUiMessage(new OperationRefusal('state-conflict', 'An executor is already active for this task'), ownMessage({ key: 'reasonAnExecutorIsAlreadyActiveForThisTask' }))
         for (const run of await readRuns(this.ctx.fs, context.projectRoot, taskId, signal)) if (run.id !== ownRun.id && await this.isActive(run, context)) throw withUiMessage(new OperationRefusal('state-conflict', 'An executor is already active for this task'), ownMessage({ key: 'reasonAnExecutorIsAlreadyActiveForThisTask' }))
       },
+      /** Verify the saved prompt and assignment, preserving the route of a legacy task before registration.
+       */
       prepare: async (_context, _taskId, attemptId, request, model, admission, signal) => {
         let promptWritePending = false
         try {
@@ -121,8 +133,13 @@ export class ExecutionApplication {
         } catch (error) {
           if (error instanceof OperationRefusal) throw error
           if (error !== null && typeof error === 'object' && 'code' in error && ['FS_NOT_OBSERVED', 'FS_STALE_VERSION'].includes(String(error.code))) throw new OperationRefusal('version-conflict', error instanceof Error ? error.message : String(error), { cause: error })
-          if (promptWritePending) throw new OperationUncertainty(error instanceof Error ? error.message : String(error),
-            { workspaceId: context.workspaceId, taskId, attemptId, operation: 'material', path: `.aicraft/tasks/${taskId}/${stepId}/input-prompt.md` }, { cause: error })
+          if (promptWritePending) {
+            const path = `.aicraft/tasks/${taskId}/${stepId}/input-prompt.md`
+            const detail = error instanceof Error ? error.message : String(error)
+            throw withUiMessage(new OperationUncertainty(`Publication of the generated assignment at ${path} is not confirmed: ${detail}`,
+              { workspaceId: context.workspaceId, taskId, attemptId, operation: 'material', path }, { cause: error }),
+            ownMessage({ key: 'outcomeUnknownMaterial', params: { path }, details: [detail] }))
+          }
           throw error
         }
         const outputPath = `.aicraft/tasks/${taskId}/${stepId}`
@@ -130,8 +147,8 @@ export class ExecutionApplication {
         if (!prompt.text.trim()) throw withUiMessage(new OperationRefusal('invalid-input', `The saved prompt is empty. Edit and save ${outputPath}/input-prompt.md before starting an executor.`), ownMessage({ key: 'reasonTheSavedPromptIsEmptyEditAndSaveValue0InputPromptMdBeforeStart', params: { value0: outputPath } }))
         const state = await currentAssignment()
         const content = [{ type: 'text' as const, text: prompt.text }]
-        const processTarget = await targetFor(this.ctx.fs, context.projectRoot, `.aicraft/tasks/${taskId}/process.json`, signal)
-        if (!await this.ctx.fs.stat(processTarget, signal)) {
+        const { target: processTarget, info: saved } = await savedProcessFile(this.ctx.fs, context.projectRoot, taskId, signal)
+        if (!saved) {
           const processText = JSON.stringify(state.process, null, 2) + '\n'
           try { await diagnosticPublication(() => writeConfirmed(this.ctx.fs, processTarget, processText, { kind: 'createIfAbsent' }, signal,
             { mode: 'workspace-write', workspaceRoot: context.projectRoot }, { readSignal: signal,
@@ -141,20 +158,26 @@ export class ExecutionApplication {
           catch (error) {
             if (error instanceof OperationRefusal) throw error
             if (error !== null && typeof error === 'object' && 'code' in error && ['FS_NOT_OBSERVED', 'FS_STALE_VERSION'].includes(String(error.code))) throw new OperationRefusal('version-conflict', error instanceof Error ? error.message : String(error), { cause: error })
-            throw new OperationUncertainty(error instanceof Error ? error.message : String(error),
-              { workspaceId: context.workspaceId, taskId, attemptId, operation: 'material', path: `.aicraft/tasks/${taskId}/process.json` }, { cause: error })
+            const path = `.aicraft/tasks/${taskId}/process.json`
+            const detail = error instanceof Error ? error.message : String(error)
+            throw withUiMessage(new OperationUncertainty(`Publication of the saved process at ${path} is not confirmed: ${detail}`,
+              { workspaceId: context.workspaceId, taskId, attemptId, operation: 'material', path }, { cause: error }),
+            ownMessage({ key: 'outcomeUnknownMaterial', params: { path }, details: [detail] }))
           }
         }
         const run: RunView = { id: `run-${randomUUID()}`, taskId, stepId, attemptId, callerSessionId: context.callerSessionId,
           sessionId: admission.sessionId, request, model, status: 'starting', startedAt: new Date().toISOString(), finishedAt: null,
-          outputPath, error: null, dispatch: { phase: 'registered', messageId: null, reason: null }, initialTurn: { turn: null, messageId: null },
+          outputPath, error: null, dispatch: { phase: 'registered', messageId: null, reason: null }, initialTurn: { turn: null, messageId: this.runtime.prepareMessage(admission, content) },
           promptVersion: prompt.version, promptSha256: createHash('sha256').update(prompt.text).digest('hex'),
-          executionBackend: { kind: context.source === 'agent' ? 'spawn-in-process' : 'standalone', providerName: context.source === 'agent' ? 'spawn' : null } }
+          executionBackend: { kind, providerName: kind === 'spawn-in-process' ? 'spawn' : null } }
+        newRun = run
         const stepIndex = state.process.steps.findIndex(step => step.id === stepId)
         const step = state.process.steps[stepIndex]
         return { run, content, admission, originalModel: originalAssignment!, sessionTitle: `${stepIndex + 1}. ${step.title}` }
       },
-    }, context, taskId, attemptId, { stepId, modelOverride }, signal)
+    }, context, taskId, attemptId, { stepId, modelOverride }, signal, kind)
+    if (newRun && result.operationStatus === 'confirmed') onLaunch?.(newRun)
+    return result
   }
 
   /** Connect the run store and native reader to the shared observation operation.
@@ -171,7 +194,9 @@ export class ExecutionApplication {
   private async settle(context: CallContext, run: RunView, recovery = false, taskId = run.taskId!): Promise<void> {
     const signal = new AbortController().signal
     await this.store.transaction(context, taskId, signal, async (writer) => {
-      const saved = (await writer.read()).find(item => item.id === run.id)
+      const { runs, preparationIssue } = await writer.read()
+      if (preparationIssue) return
+      const saved = runs.find(item => item.id === run.id)
       if (!saved || !['starting', 'running'].includes(saved.status)) return
       const observed = await this.reader.observe(context, saved, signal)
       if (observed.initialOutcome.state === 'unknown') {
@@ -194,7 +219,9 @@ export class ExecutionApplication {
     const taskId = openTasks[0]!.taskIdentifier
     let runs: Awaited<ReturnType<typeof readRuns>>
     try {
-      runs = await readRuns(this.ctx.fs, cwd, taskId, signal)
+      const history = await readHistory(this.ctx.fs, cwd, taskId, signal)
+      if (history.preparationIssue) return
+      runs = history.runs
     } catch {
       signal.throwIfAborted()
       return // The project view reports the unreadable history.

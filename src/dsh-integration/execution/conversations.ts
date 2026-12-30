@@ -51,6 +51,8 @@ export class NativeConversations implements ConversationReader {
       : event.type === 'agent/inbox/spliced' ? event.data.inserted : [])
       .find(message => !('form' in message.source) || message.source.form !== 'snapshot')
     if (!initial) return undefined
+    if (run.executionBackend?.kind === 'standalone' && (cut.header.parentSession != null
+      || !run.initialTurn?.messageId || initial.id !== run.initialTurn.messageId)) return undefined
     const child = run.executionBackend?.kind === 'spawn-in-process'
     const { source, content } = initial
     if (source.kind === 'agent-message') {
@@ -101,11 +103,11 @@ export class NativeConversations implements ConversationReader {
       }
     }
     const executor = cuts.get(run.sessionId)
-    if (executor && !executor.events.some(event => event.type === 'turn/end')) {
+    if (executor && (!run.dispatch || run.dispatch.phase === 'accepted') && !executor.events.some(event => event.type === 'turn/end')) {
       value.initialOutcome = { state: 'unknown', reason: 'The observed conversation has no completed DSH turn', reasonMessage: { key: 'reasonTheObservedConversationHasNoCompletedDSHTurn' },
         evidence: { kind: 'no-turn-end', observedThrough: executor.upper } }
     }
-    const initialMessage = run.initialTurn?.messageId ?? run.dispatch?.messageId
+    const initialMessage = run.dispatch?.phase === 'accepted' ? run.dispatch.messageId : undefined
     if (executor && initialMessage) {
       const turn = messageTurn(executor.events, initialMessage)
       const end = turn && turn.end >= 0 ? executor.events[turn.end] : undefined
@@ -119,7 +121,7 @@ export class NativeConversations implements ConversationReader {
       }
     }
     if (!messageRef) {
-      value.delivery = run.callerSessionId ? { state: 'unknown', reason: 'The delivery of the initial result is not linked to a specific native notification', reasonMessage: { key: 'reasonTheDeliveryOfTheInitialResultIsNotLinkedToASpecificNativeNotif' } } : { state: 'not-requested' }
+      value.delivery = run.executionBackend?.kind === 'spawn-in-process' ? { state: 'unknown', reason: 'The delivery of the initial result is not linked to a specific native notification', reasonMessage: { key: 'reasonTheDeliveryOfTheInitialResultIsNotLinkedToASpecificNativeNotif' } } : { state: 'not-requested' }
       return value
     }
     const selected = messageRef

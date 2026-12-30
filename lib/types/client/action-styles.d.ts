@@ -2,7 +2,7 @@
  * FILE: plugin/src/client/action-styles.ts
  * DESCRIPTION: Shared outline variants for task actions and destructive confirmations
  */
-/** Share the task action class with the panel height measurement.
+/** Share the outline styling of task actions.
  */
 export declare const taskActionClass = "aicraft-task-action";
 export declare const taskActionStyles = "\nbutton.aicraft-task-action {\n  border: 1px solid var(--dsw-alias-border-l3);\n  background: var(--dsw-alias-interactive-bg-hover);\n  box-shadow: 0 1px 2px #0000000c;\n  transition: background-color 120ms, box-shadow 120ms, transform 80ms;\n}\nbutton.aicraft-task-action:hover:not(:disabled) {\n  background: var(--dsw-alias-interactive-bg-active);\n  box-shadow: 0 2px 4px #00000014;\n}\nbutton.aicraft-task-action:active:not(:disabled) {\n  transform: translateY(1px);\n  box-shadow: none;\n}\n";

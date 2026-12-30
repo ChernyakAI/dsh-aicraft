@@ -13,6 +13,14 @@ export interface RunModel {
   reasoningEffort: string | null
 }
 
+/** Immutable metadata of the original conversation, independent of any launch.
+ */
+export interface TaskPreparation {
+  sessionId: string
+  startedAt: string
+  model: RunModel
+}
+
 /**
  * Durable task/stage linkage to a separate DSH session.
  */
@@ -36,8 +44,13 @@ export interface RunView {
   initialTurn?: { turn: number | null; messageId: string | null }
   promptVersion?: string
   promptSha256?: string
-  executionBackend?: { kind: 'standalone' | 'spawn-in-process'; providerName: string | null }
+  executionBackend?: { kind: LaunchKind; providerName: string | null }
 }
+
+/**
+ * Normalize the launch kind independently of the caller and saved request.
+ */
+export type LaunchKind = 'standalone' | 'spawn-in-process'
 
 /**
  * Explicit inputs remain independent of the resolved model and later prompt edits.
@@ -73,6 +86,7 @@ export interface CallContext {
   callId: string
   callerSessionId: string | null
   callerRef: CallerRef | null
+  assistantTaskId?: string
   permissions: { mode: 'read-only' | 'workspace-write' | 'danger-full-access'; workspaceRoot: string }
 }
 

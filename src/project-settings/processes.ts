@@ -2,14 +2,15 @@
  * FILE: plugin/src/project-settings/processes.ts
  * DESCRIPTION: Read and save project process definitions
  */
+import { creationFailureReason, OperationRefusal } from '../operation-problem.ts'
 import { settingsIdPattern } from './identifier.ts'
-import { writeConfirmed } from '../dsh-integration/file-write.ts'
+import { writeConfirmed, writeProjectText } from '../dsh-integration/file-write.ts'
 import { validate } from '../validation.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
 import { diagnosticAccepted, diagnosticOperation, diagnosticPublication, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import type { FileSystem,FsTarget,FsVersion } from '@deepseek-ai/dsh-fs'
-import { parse,type ParseError } from 'jsonc-parser'
+import { parse, printParseErrorCode, type ParseError } from 'jsonc-parser'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { assertProjectWritable } from '../task-management/queries.ts'
@@ -91,7 +92,7 @@ export async function saveProcess(
       const text = JSON.stringify(merged, null, 2) + '\n'
       if (new TextEncoder().encode(text).length > 2 * 1024 * 1024) throw diagnosticRejection(withUiMessage(new Error('Process template is too large'), ownMessage({ key: 'reasonProcessTemplateIsTooLarge' })))
       diagnosticAccepted(merged)
-      for (const role of missing) await diagnosticPublication(() => fs.writeText(role.target, role.text, { kind: 'createIfAbsent' }, signal, { mode: 'workspace-write', workspaceRoot: cwd }), role.target, 'writeText')
+      for (const role of missing) await diagnosticPublication(() => writeProjectText(fs, role.target, role.text, { kind: 'createIfAbsent' }, signal, { mode: 'workspace-write', workspaceRoot: cwd }), role.target, 'writeText')
       const saved = await diagnosticPublication(() => writeConfirmed(fs, target, text, version === null
         ? { kind: 'createIfAbsent' } : { kind: 'replaceIfVersion', version: version as FsVersion }, signal,
       { mode: 'workspace-write', workspaceRoot: cwd }, { readSignal: signal,
@@ -108,10 +109,29 @@ export async function saveProcess(
  * Read and validate the selected process without changing its contents.
  */
 export async function process(fs: FileSystem, cwd: string, id: string, signal: AbortSignal): Promise<z.infer<typeof processSchema>> {
+  const path = `config/processes/${id}.jsonc`
   const errors: ParseError[] = []
-  const value: unknown = parse(await text(fs, cwd, `config/processes/${id}.jsonc`, signal), errors, { allowTrailingComma: true })
-  if (errors.length) throw diagnosticRejection(withUiMessage(new Error(`Process ${id} contains invalid JSONC`), ownMessage({ key: 'reasonProcessValue0ContainsInvalidJSONC', params: { value0: id } })))
-  return validate(processDraftSchema, value)
+  const value: unknown = parse(await creationText(fs, cwd, path, signal), errors, { allowTrailingComma: true })
+  if (errors.length) {
+    const location = `.aicraft/${path} @ ${errors[0]!.offset} (${printParseErrorCode(errors[0]!.error)})`
+    throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', `Process ${location} contains invalid JSONC`),
+      ownMessage({ key: 'reasonProcessValue0ContainsInvalidJSONC', params: { value0: location } })))
+  }
+  try { return validate(processDraftSchema, value) }
+  catch (error) {
+    if (!(error instanceof z.ZodError)) throw error
+    throw diagnosticRejection(creationFailureReason(new OperationRefusal('state-conflict', error.message, { cause: error }), `.aicraft/${path}`))
+  }
+}
+
+/** Identify the unavailable settings source, including failures before the provider reads its contents.
+ */
+async function creationText(fs: FileSystem, cwd: string, path: string, signal: AbortSignal) {
+  try { return await text(fs, cwd, path, signal) }
+  catch (error) {
+    signal.throwIfAborted()
+    throw creationFailureReason(error, `.aicraft/${path}`)
+  }
 }
 /**
  * START_METHOD_readProcessForTask
@@ -119,11 +139,22 @@ export async function process(fs: FileSystem, cwd: string, id: string, signal: A
  */
 export async function readProcessForTask(fs: FileSystem, cwd: string, id: string, signal: AbortSignal) {
   return diagnosticOperation({ path: 'src/project-settings/processes.ts', method: 'readProcessForTask' }, { projectPath: cwd }, async () => {
-    const route = validate(processSchema, await process(fs, cwd, id, signal))
-    for (const step of route.steps) {
-      if (!(await text(fs, cwd, `config/roles/${step.role}.md`, signal)).trim()) throw diagnosticRejection(withUiMessage(new Error(`Role ${step.role} has no instructions`), ownMessage({ key: 'reasonRoleValue0HasNoInstructions', params: { value0: step.role } })))
+    const route = await process(fs, cwd, id, signal)
+    if (!route.steps.length) {
+      const path = `.aicraft/config/processes/${id}.jsonc`
+      throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', `${path}: Add at least one step before creating a task.`),
+        ownMessage({ key: 'constraintAddAtLeastOneStepBeforeCreatingATask', details: [path] })))
     }
-    if (!(await text(fs, cwd, await projectRulesFile(fs, cwd, signal), signal)).trim()) throw diagnosticRejection(withUiMessage(new Error('The project has no project rules'), ownMessage({ key: 'reasonTheProjectHasNoProjectRules' })))
+    for (const role of new Set(route.steps.map(step => step.role))) {
+      const path = `config/roles/${role}.md`
+      if (!(await creationText(fs, cwd, path, signal)).trim()) throw diagnosticRejection(withUiMessage(
+        new OperationRefusal('state-conflict', `.aicraft/${path}: Role ${role} has no instructions`),
+        ownMessage({ key: 'reasonRoleValue0HasNoInstructions', params: { value0: role }, details: [`.aicraft/${path}`] })))
+    }
+    const rules = await projectRulesFile(fs, cwd, signal)
+    if (!(await creationText(fs, cwd, rules, signal)).trim()) throw diagnosticRejection(withUiMessage(
+      new OperationRefusal('state-conflict', `.aicraft/${rules}: The project has no project rules`),
+      ownMessage({ key: 'reasonTheProjectHasNoProjectRules', details: [`.aicraft/${rules}`] })))
     return route
 
   })

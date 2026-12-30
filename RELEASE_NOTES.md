@@ -1,5 +1,12 @@
 # Release notes
 
+## Version 0.6.1
+
+- **Added a task creation assistant.** Just describe what you need in chat. The assistant picks a suitable workflow from your project’s templates. Once you confirm, it creates the task and automatically starts the first stage. If you assign a coordinator to the first stage, it can take the task through all stages and close it without further input from you. Give it permission to do so in your project rules.
+- **AICraft sends data only to the MCP server address you specify.** If the server asks AICraft to send the request elsewhere, AICraft stops and asks you to enter the new address in Integrations. When you change the address, you decide whether to send your saved access token there.
+- **Added China’s 2027 holiday calendar.** Cost estimates for the official DeepSeek API use the lower rate throughout each public holiday.
+- **The plugin now requires DeepSeek Harness 0.4.0-rc.2 or later.** In workspaces with multiple folders, the plugin uses the main folder. Remote workspaces are not supported.
+
 ## Version 0.5.4
 
 - Adapted AICraft for DeepSeek Harness 0.3.0-rc.2.

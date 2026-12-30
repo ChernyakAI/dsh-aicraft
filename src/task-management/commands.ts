@@ -2,9 +2,10 @@
  * FILE: plugin/src/task-management/commands.ts
  * DESCRIPTION: Apply explicit task creation and lifecycle commands
  */
+import { withSourceAccess, type SourceAccess } from '../dsh-integration/source-access.ts'
 import type { ProjectReader } from '../dsh-integration/project-reader.ts'
 import { validate } from '../validation.ts'
-import { writeConfirmed } from '../dsh-integration/file-write.ts'
+import { writeConfirmed, writeProjectText } from '../dsh-integration/file-write.ts'
 import { ownMessage, withUiMessage } from '../ui-message.ts'
 import { diagnosticAccepted, diagnosticEvent, diagnosticOperation, diagnosticPublication, diagnosticRejection } from '../dsh-integration/diagnostics.ts'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
@@ -17,16 +18,36 @@ import { z } from 'zod'
 import type { ProjectConfig } from '../dsh-integration/config.ts'
 import type { ProjectView } from '../dsh-integration/types.ts'
 import { readProcessForTask } from '../project-settings/processes.ts'
-import { readRuns } from '../step-execution/history.ts'
+import { initialHistory, readRuns } from '../step-execution/history.ts'
 import { hasActiveRun } from '../step-execution/runs.ts'
-import { OperationRefusal } from '../operation-problem.ts'
-import type { MutationProgress, RunView } from '../step-execution/types.ts'
-import { targetFor } from '../work-materials/artifact-files.ts'
-import { readTaskState } from './queries.ts'
+import { creationFailureReason, OperationRefusal } from '../operation-problem.ts'
+import type { MutationProgress, RunView, TaskPreparation } from '../step-execution/types.ts'
+import { confirmAbsent, targetFor } from '../work-materials/artifact-files.ts'
+import { readTaskState, savedProcessFile, taskCollection } from './queries.ts'
 import { requestSchema } from './schemas.ts'
 import { actualCurrentStep,currentStepOf,serializeState } from './state.ts'
-import { TaskCreationRefusal } from './creation-result.ts'
+import { OpenTaskConflict, TaskCreationRefusal } from './creation-result.ts'
 import type { CreateTaskRequest,TaskChangeConfirmation,TaskCreationConfirmation } from './types.ts'
+
+/** Both preflight and final checks treat every existing entry as occupied.
+ */
+async function assertFreeTaskId(fs: FileSystem, cwd: string, id: string, signal: AbortSignal, staged = false, owner?: SourceAccess) {
+  const path = `.aicraft/tasks/${id}`
+  let entry
+  try {
+    const collection = await taskCollection(fs, cwd, signal, owner)
+    if (!collection && !staged) return
+    if (collection && collection.info.type !== 'directory') throw withUiMessage(
+      new OperationRefusal('state-conflict', '.aicraft/tasks must be a directory'), ownMessage({ key: 'taskDirectoryRequired' }))
+    if (!collection) throw withUiMessage(new Error('Cannot resolve task directory'),
+      ownMessage({ key: 'taskReadSourceUnavailable' }))
+    entry = await fs.lstat(path, { cwd }, signal)
+    if (!entry) await confirmAbsent(fs, cwd, path, collection.target, signal, owner)
+  } catch (error) { throw creationFailureReason(error, path) }
+  if (entry) throw diagnosticRejection(withUiMessage(
+    new OperationRefusal('state-conflict', `Task directory "${id}" already exists. Choose another Task ID.`),
+    ownMessage({ key: 'reasonTaskDirectoryValue0AlreadyExistsChooseAnotherTaskID', params: { value0: id } })))
+}
 
 /**
  * START_METHOD_createTask
@@ -47,22 +68,30 @@ export async function createTask(
   config: ProjectConfig,
   signal: AbortSignal,
   readProject: ProjectReader,
+  preparation?: TaskPreparation,
 ): Promise<TaskCreationConfirmation> {
   return diagnosticOperation({ path: 'src/task-management/commands.ts', method: 'createTask' }, { projectPath: cwd }, async () => {
     let operationError: unknown
     let publicationStarted = false
     let confirmation: TaskCreationConfirmation | undefined
     try {
-      const input = validate(requestSchema, request)
+      let input
+      try { input = validate(requestSchema, request, { taskIdentifier: 'taskId' }) }
+      catch (error) {
+        if (!(error instanceof z.ZodError)) throw error
+        throw new OperationRefusal('invalid-input', error.message, { cause: error })
+      }
       return await withFileLock(join(cwd, '.aicraft'), async () => {
         try {
           signal.throwIfAborted()
           const id = input.taskIdentifier
-          const destination = await targetFor(fs, cwd, `.aicraft/tasks/${id}`, signal)
-          if (await fs.lstat(`.aicraft/tasks/${id}`, { cwd }, signal)) throw diagnosticRejection(withUiMessage(new Error(`Task directory "${id}" already exists. Choose another Task ID.`), ownMessage({ key: 'reasonTaskDirectoryValue0AlreadyExistsChooseAnotherTaskID', params: { value0: id } })))
-          const before = await readProject(fs, subprocess, cwd, config, signal)
-          if (before.creationIssue) throw diagnosticRejection(withUiMessage(new Error(before.creationIssue), before.creationIssueMessage ?? { key: 'creationBlocked' }))
-          if (!before.processes.some(item => item.id === input.processId)) throw diagnosticRejection(withUiMessage(new Error('The selected process does not exist'), ownMessage({ key: 'reasonTheSelectedProcessDoesNotExist' })))
+          const path = `.aicraft/tasks/${id}`
+          const destination = await targetFor(fs, cwd, path, signal).catch((error) => { throw creationFailureReason(error, path) })
+          await assertFreeTaskId(fs, cwd, id, signal)
+          const before = await readProject(fs, subprocess, cwd, config, signal, 'creation')
+          if (!before.processes.some(item => item.id === input.processId)) throw diagnosticRejection(withUiMessage(
+            new OperationRefusal('not-found', `The selected process "${input.processId}" does not exist`),
+            ownMessage({ key: 'reasonTheSelectedProcessDoesNotExist', details: [input.processId] })))
           const route = await readProcessForTask(fs, cwd, input.processId, signal)
           diagnosticAccepted({ ...input, taskId: id })
           const staging = `tasks/.creating-${randomUUID()}`
@@ -74,6 +103,7 @@ export async function createTask(
           }
           try {
             await createText(fs, cwd, `${staging}/request.md`, `${input.requestText}\n`, signal)
+            if (preparation) await createText(fs, cwd, `${staging}/runs.json`, initialHistory(preparation), signal)
             for (const step of route.steps) await createText(fs, cwd, `${staging}/${step.id}/.gitkeep`, '', signal)
             await createText(fs, cwd, `${staging}/process.json`, JSON.stringify(route, null, 2) + '\n', signal)
             await createText(fs, cwd, `${staging}/state.json`, serializeState({
@@ -82,16 +112,22 @@ export async function createTask(
               stepStates: prepared.initialState.stepStates,
             }), signal)
             signal.throwIfAborted()
-            if (await fs.lstat(`.aicraft/tasks/${id}`, { cwd }, signal)) throw diagnosticRejection(withUiMessage(new Error(`Task directory "${id}" already exists. Choose another Task ID.`), ownMessage({ key: 'reasonTaskDirectoryValue0AlreadyExistsChooseAnotherTaskID', params: { value0: id } })))
-            const publishedPath = fs.processPath(destination)
-            await diagnosticPublication(async () => {
-              publicationStarted = true
-              await rename(stagingPath, publishedPath)
-              confirmation = prepared
-            }, publishedPath, 'rename')
+            await withSourceAccess(fs, cwd, signal, async (access) => {
+              await assertFreeTaskId(fs, cwd, id, signal, true, access)
+              if ((await targetFor(fs, cwd, path, signal)).targetKey !== destination.targetKey) {
+                throw withUiMessage(new OperationRefusal('dependency-unavailable', `Cannot resolve task directory ${path}`),
+                  ownMessage({ key: 'taskReadSourceUnavailable', details: [path] }))
+              }
+              const publishedPath = fs.processPath(destination)
+              await diagnosticPublication(async () => {
+                publicationStarted = true
+                await rename(stagingPath, publishedPath)
+                confirmation = prepared
+              }, publishedPath, 'rename')
+            })
           } catch (error) {
             try {
-              await diagnosticPublication(() => rm(stagingPath, { recursive: true, force: true }), stagingPath, 'rm')
+              await withSourceAccess(fs, cwd, undefined, () => diagnosticPublication(() => rm(stagingPath, { recursive: true, force: true }), stagingPath, 'rm'))
             } catch (cleanupError) {
               diagnosticEvent('task.creation-cleanup-failed', { error: cleanupError instanceof Error
                 ? { name: cleanupError.name, message: cleanupError.message, stack: cleanupError.stack }
@@ -112,7 +148,13 @@ export async function createTask(
       const failure = operationError && operationError !== error
         ? new AggregateError([operationError, error],
           operationError instanceof Error ? operationError.message : String(operationError), { cause: operationError }) : error
-      if (!publicationStarted) throw diagnosticRejection(new TaskCreationRefusal(request.taskIdentifier, failure))
+      if (!publicationStarted) {
+        signal.throwIfAborted()
+        const reason = operationError ?? failure
+        const refusal = creationFailureReason(reason)
+        if (failure !== reason) refusal.cause = failure
+        throw diagnosticRejection(new TaskCreationRefusal(request.taskIdentifier, refusal, reason instanceof OpenTaskConflict))
+      }
       throw failure
     }
 
@@ -161,10 +203,16 @@ export async function updateTask(
         if (!before.task.allTasks.some(task => task.id === taskId && task.status !== 'open')) throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'The closed task was not found'), ownMessage({ key: 'reasonTheClosedTaskWasNotFound' })))
         if (await hasActiveRun(before.task.allTasks.flatMap(task => task.runs ?? []), isActive)) throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'Wait for the active executor to finish before reopening a task'), ownMessage({ key: 'reasonWaitForTheActiveExecutorToFinishBeforeReopeningATask' })))
       } else if (before.task.kind !== 'task' || before.task.tasks[0]?.id !== taskId) throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'The current task changed or is ambiguous; refresh the project'), ownMessage({ key: 'reasonTheCurrentTaskChangedOrIsAmbiguousRefreshTheProject' })))
-      const target = await targetFor(fs, cwd, `.aicraft/tasks/${taskId}/state.json`, signal)
+      const path = `.aicraft/tasks/${taskId}/state.json`
+      const target = await targetFor(fs, cwd, path, signal)
       const info = await fs.stat(target, signal)
       if (!info || info.type !== 'file') throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'The task state file is missing'), ownMessage({ key: 'reasonTheTaskStateFileIsMissing' })))
-      const state = { ...await readTaskState(fs, cwd, taskId, signal), runs: await readRuns(fs, cwd, taskId, signal) }
+      const task = await readTaskState(fs, cwd, taskId, signal, (source, version) => {
+        if (source === path && version !== info.version) throw withUiMessage(
+          new OperationRefusal('version-conflict', 'The file changed while reading; reload it'),
+          ownMessage({ key: 'reasonTheFileChangedWhileReadingReloadIt', details: [path] }))
+      })
+      const state = { ...task, runs: await readRuns(fs, cwd, taskId, signal) }
       progress?.lastConfirmed?.({ taskId, status: state.status,
         currentStep: state.stepStates.find(step => step.status === 'current')?.id ?? null })
       if (expected && actualCurrentStep(state) !== expected.expectedStep) throw diagnosticRejection(withUiMessage(new OperationRefusal('state-conflict', 'The current stage changed from expectedStep; the original request was not applied'), ownMessage({ key: 'reasonTheCurrentStageChangedFromExpectedStepTheOriginalRequestWasNot' })))
@@ -207,8 +255,8 @@ export async function updateTask(
         }
       }
       if (operation !== 'reopen') {
-        const processTarget = await targetFor(fs, cwd, `.aicraft/tasks/${taskId}/process.json`, signal)
-        if (!await fs.stat(processTarget, signal)) {
+        const { target: processTarget, info: saved } = await savedProcessFile(fs, cwd, taskId, signal)
+        if (!saved) {
           const processText = JSON.stringify(state.process, null, 2) + '\n'
           progress?.submitting()
           await diagnosticPublication(() => writeConfirmed(fs, processTarget, processText, { kind: 'createIfAbsent' }, signal,
@@ -229,5 +277,5 @@ export async function updateTask(
 
 async function createText(fs: FileSystem, cwd: string, path: string, content: string, signal: AbortSignal): Promise<void> {
   const target = await targetFor(fs, cwd, `.aicraft/${path}`, signal)
-  await fs.writeText(target, content, { kind: 'createIfAbsent' }, signal, { mode: 'workspace-write', workspaceRoot: cwd })
+  await writeProjectText(fs, target, content, { kind: 'createIfAbsent' }, signal, { mode: 'workspace-write', workspaceRoot: cwd })
 }

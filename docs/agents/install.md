@@ -16,7 +16,7 @@ These routes provide a ready plugin. For a source build, see [build.md](build.md
 
 ## Installation and completion
 
-Follow the manager's documented operations and approval flow. npm installations update through the native manager UI; the agent tool does not expose **Update**. Moving from Git or an archive to npm requires a one-time removal and installation in the same profile after executors finish. Preserve project `.aicraft/` files and verify the saved task after restarting. Manual UI steps are in the [user guide](../install.en.md).
+Follow the manager's documented operations and approval flow. npm installations update through the native manager UI; the agent tool does not expose **Update**. Before switching from Git or an archive to npm, wait for work to finish in all active DSH chats. Remove the plugin once and install the npm package in the same profile. Preserve project `.aicraft/` files and verify the saved task after restarting. Manual UI steps are in the [user guide](../install.en.md).
 
 Use the package name without a version unless the user requested a particular release. An incompatible `latest` is refused; the manager does not automatically choose an older version. Discover suggests a compatible indexed release without requiring its number in advance.
 

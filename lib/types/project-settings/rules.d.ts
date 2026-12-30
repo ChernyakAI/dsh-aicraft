@@ -1,7 +1,13 @@
+/**
+ * FILE: plugin/src/project-settings/rules.ts
+ * DESCRIPTION: Read and explicitly migrate shared project rules
+ */
+import { type SourceAccess } from '../dsh-integration/source-access.ts';
 import type { MaterialDocument } from '../work-materials/types.ts';
 import type { FileSystem } from '@deepseek-ai/dsh-fs';
-/** Prefer project rules; read legacy projects without changing files during queries. */
-export declare function projectRulesFile(fs: FileSystem, cwd: string, signal: AbortSignal): Promise<string>;
+/** Prefer project rules and identify the actual candidate on access failure.
+ */
+export declare function projectRulesFile(fs: FileSystem, cwd: string, signal: AbortSignal, owner?: SourceAccess): Promise<string>;
 /**
  * Called only under the project writer lock by explicit open/prepare operations.
  */

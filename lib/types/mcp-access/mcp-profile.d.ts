@@ -34,6 +34,7 @@ export declare class McpProfile {
     private readonly transientResults;
     private lastReadResults;
     private readonly retiring;
+    private readonly transport;
     private readonly active;
     private readonly observers;
     private readonly lifetime;
@@ -54,9 +55,12 @@ export declare class McpProfile {
     start(): Promise<void>;
     /** Read the confirmed choice independently of individual connection status.*/
     launchPermission(): Promise<boolean | null>;
-    /** Wait for active profile writes before withdrawing owned registrations.*/
+    /** Stop the local capability before waiting on any outstanding writer.*/
     dispose(): Promise<void>;
-    /** Withdraw only instances contributed by this profile.*/
+    /** Release the port only after the private manager scope has closed.*/
+    closeTransport(): Promise<void>;
+    /** Revoke before unregistering and retain the reference until both sides have drained.
+     */
     private withdraw;
     /** Reconcile coalesced profile settlements and manager events after installing both observations.
      */
@@ -73,7 +77,8 @@ export declare class McpProfile {
     fenceLaunch<T>(signal: AbortSignal, expected: boolean, dispatch: (verify: () => Promise<void>) => Promise<T>): Promise<T>;
     /** Read the snapshot and the addressed outcome independently, even when the snapshot fails.*/
     read(actionId?: string): Promise<McpProfileView>;
-    /** Fence an explicit profile write, then reconcile and persist its observed result.*/
+    /** Fence a profile write and withdraw provisional routes if publication is not confirmed.
+     */
     change(action: McpProfileAction): Promise<McpProfileView>;
     /** Record reuse of a known action without reporting another publication.*/
     private replay;
@@ -92,14 +97,21 @@ export declare class McpProfile {
     private lock;
     /** Read an intact document and version even when the file has been edited outside AICraft.*/
     private load;
-    /** Read saved settings and reconcile chat access, without changing cached action outcomes.
+    /** Parse and version raw settings without activating any migration or pending target.
      */
     private readDocument;
     /** Fence profile replacements and report stored intents without marking a result as published.*/
     private publish;
-    /** At start, only confirmed records outside the interrupted action are eligible for restoration.*/
+    /** Publish legacy bindings before restoring confirmed entries. Panel observations never call this operation.
+     */
     private open;
-    /** Publish only owned registrations matching the confirmed enabled rows.*/
+    /** Revoke obsolete routes on external changes without registering from panel observations.
+     */
+    private reconcile;
+    /** Require the same confirmed endpoint and grant for chats, settings and panel counts.
+     */
+    private matches;
+    /** Suppress affected publications until the intent settles.*/
     private syncAccess;
     /** Include owned runtime registrations even if the current file no longer lists them as enabled.*/
     private disableNames;
@@ -110,6 +122,9 @@ export declare class McpProfile {
     /** Validate names, including replacements of active connections, before writing an intent.
      */
     private plan;
+    /** Let a fresh edit resolve an interrupted enable without enabling the confirmed disabled row.
+     */
+    private repairEnable;
     /** Allocate only a reference DSH currently reports as free and writable.*/
     private freeKey;
     /** Recheck names before replacing connections and restore confirmed rows in the private manager on rollback.
@@ -117,9 +132,9 @@ export declare class McpProfile {
     private apply;
     /** Refuse a proposed registration while the name belongs to an ambient server.*/
     private assertAmbientNameFree;
-    /** Restore confirmed rows in the private manager despite a late ambient collision.*/
+    /** Register only the private route and revoke it if registration fails.*/
     private register;
-    /** Wait for observed removal and distinguish retained cleanup or a new owner's registration.*/
+    /** Await route drain and native removal within one deadline.*/
     private removed;
     /** Release only confirmed retired keys whose registrations and profile references are gone.*/
     private collectKeys;

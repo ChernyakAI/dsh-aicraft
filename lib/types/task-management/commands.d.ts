@@ -1,13 +1,9 @@
-/**
- * FILE: plugin/src/task-management/commands.ts
- * DESCRIPTION: Apply explicit task creation and lifecycle commands
- */
 import type { ProjectReader } from '../dsh-integration/project-reader.ts';
 import type { FileSystem } from '@deepseek-ai/dsh-fs';
 import type Subprocess from '@deepseek-ai/dsh-subprocess';
 import type { ProjectConfig } from '../dsh-integration/config.ts';
 import type { ProjectView } from '../dsh-integration/types.ts';
-import type { MutationProgress, RunView } from '../step-execution/types.ts';
+import type { MutationProgress, RunView, TaskPreparation } from '../step-execution/types.ts';
 import type { CreateTaskRequest, TaskChangeConfirmation, TaskCreationConfirmation } from './types.ts';
 /**
  * START_METHOD_createTask
@@ -20,7 +16,7 @@ import type { CreateTaskRequest, TaskChangeConfirmation, TaskCreationConfirmatio
  * @param signal - Caller cancellation.
  * @returns Confirmation of the published task, without a second read.
  */
-export declare function createTask(fs: FileSystem, subprocess: Subprocess, cwd: string, request: CreateTaskRequest, config: ProjectConfig, signal: AbortSignal, readProject: ProjectReader): Promise<TaskCreationConfirmation>;
+export declare function createTask(fs: FileSystem, subprocess: Subprocess, cwd: string, request: CreateTaskRequest, config: ProjectConfig, signal: AbortSignal, readProject: ProjectReader, preparation?: TaskPreparation): Promise<TaskCreationConfirmation>;
 /**
  * START_METHOD_updateTask
  * Apply one explicit task command; preserve process and all stage materials.

@@ -2,13 +2,13 @@
  * FILE: plugin/src/dsh-integration/service.ts
  * DESCRIPTION: Route shared panel and agent operations to domain owners
  */
-import { ownMessage, withUiMessage, messageOf } from '../ui-message.ts'
-import { diagnosticAccepted, diagnosticContext, diagnosticEvent, diagnosticOperation } from './diagnostics.ts'
+import { ownMessage, withUiMessage, messageOf, externalMessage } from '../ui-message.ts'
+import { diagnosticAccepted, diagnosticAdmission, diagnosticContext, diagnosticEvent, diagnosticOperation } from './diagnostics.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { CallContext, CallerRef, MessageRef, OperationResult, RunObservation } from '../step-execution/types.ts'
+import type { CallContext, CallerRef, LaunchKind, MessageRef, OperationResult, RunObservation } from '../step-execution/types.ts'
 import type { StepData, TaskChangeConfirmation } from '../task-management/types.ts'
 import { mutationResult, readResult } from './operation-result.ts'
 import { OperationRefusal, operationProblem } from '../operation-problem.ts'
@@ -26,6 +26,8 @@ import { tariffStatus } from '../execution-accounting/pricing.ts'
 import type { TariffStatus } from '../types.ts'
 import { StatisticsController } from '../execution-accounting/statistics.ts'
 import { saveProcess } from '../project-settings/processes.ts'
+import { listProcessTemplates, readProcessTemplate } from '../project-settings/process-templates.ts'
+import type { ProcessView } from '../project-settings/types.ts'
 import { hasAicraftProject,prepareProject } from '../project-settings/project.ts'
 import { deleteRole,saveRole } from '../project-settings/roles.ts'
 import { openProjectRules } from '../project-settings/rules.ts'
@@ -42,10 +44,12 @@ import type { CreateTaskRequest,TaskCreationConfirmation,ExecutionStatistics,Ini
 import { deleteStepMaterials } from '../work-materials/cleanup.ts'
 import { listMaterials,readMaterial,saveMaterial } from '../work-materials/materials.ts'
 import type { Config } from './config.ts'
-import { resolveProject,workspaceForAgent } from './project-context.ts'
+import { remoteDirectory, resolveProject, workspaceForAgent } from './project-context.ts'
 import { readProject,readTaskView } from './project-view.ts'
-import { readTaskSnapshot, taskSnapshotRefusal } from '../task-management/queries.ts'
+import { lookupTask, readTaskSnapshot, taskSnapshotRefusal } from '../task-management/queries.ts'
 import type { AgentHelp, DiagnosticContext } from './types.ts'
+import { TaskAssistants } from './task-assistants.ts'
+import type { AssistantChange, AssistantOpenResult } from './types.ts'
 import { ProjectWatch } from './project-watch.ts'
 import { presentationErrors } from './presentation-errors.ts'
 import type { McpProfile } from '../mcp-access/mcp-profile.ts'
@@ -73,6 +77,7 @@ export class AicraftService extends TypertRemoteService {
   private readonly runs: RunController
   private readonly statisticsController: StatisticsController
   private readonly projectWatch: ProjectWatch
+  private readonly assistants = new TaskAssistants()
   private readonly callers = new WeakMap<CallerRef, Agent>()
   /**
    * @param ctx - Owning Cordis plugin context.
@@ -180,14 +185,33 @@ export class AicraftService extends TypertRemoteService {
     }
   }
 
+  /** Create one named assistant chat for this panel.*/
+  @Remote
+  openTaskAssistant(workspaceId: string, mainDirectory: string, clientId: string, title: string,
+    signal: AbortSignal): Promise<AssistantOpenResult> {
+    return diagnosticOperation({ path: 'src/dsh-integration/service.ts' }, { workspaceId }, () =>
+      this.assistants.open(this.ctx, this.config, workspaceId, mainDirectory, clientId, title, signal, () => this.mcpProfile,
+        model => resolveModel(this.ctx, model, signal), (id, owner, create) => this.runs.createAssistant(id, owner, create)),
+    result => result.operationStatus === 'confirmed' ? 'operation.completed'
+      : result.operationStatus === 'rejected' ? 'operation.rejected' : 'operation.failed')
+  }
+
+  /** Observe confirmations independently of the visible project.*/
+  @Remote({ mode: 'stream' })
+  taskAssistantChanges(clientId: string, signal: AbortSignal): AsyncIterable<AssistantChange> {
+    return this.assistants.follow(clientId, signal)
+  }
+
   /**
    * START_METHOD_AicraftService.changes
    * One event-driven project subscription, independent of the selected chat.
    */
   @Remote({ mode: 'stream' })
   @presentationErrors
-  changes(workspaceId: string, taskId: string | null, signal: AbortSignal): AsyncIterable<ProjectChange> {
-    return this.projectWatch.follow(this.projectPath(workspaceId), taskId, signal)
+  changes(workspaceId: string, mainDirectory: string, taskId: string | null, signal: AbortSignal): AsyncIterable<ProjectChange> {
+    const cwd = diagnosticAdmission({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.changes' },
+      { workspaceId, taskId }, () => this.projectPath(workspaceId, mainDirectory))
+    return this.projectWatch.follow(cwd, taskId, signal)
   }
   // END_METHOD_AicraftService.changes
 
@@ -211,11 +235,22 @@ export class AicraftService extends TypertRemoteService {
    */
   @Remote
   @presentationErrors
-  projects(signal: AbortSignal): Promise<ProjectPresence[]> {
-    return Promise.all(this.ctx.workspaceRegistry.list().map(async workspace => ({
-      workspaceId: workspace.id,
-      hasAicraft: await hasAicraftProject(this.ctx.fs, this.projectPath(workspace.id), signal),
-    })))
+  projects(signal: AbortSignal): Promise<(ProjectPresence & { mainDirectory: string })[]> {
+    return Promise.all(this.ctx.workspaceRegistry.list().map(async (workspace) => {
+      const mainDirectory = this.ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)
+      try {
+        if (remoteDirectory(this.ctx, mainDirectory)) return { workspaceId: workspace.id, mainDirectory, remote: true, hasAicraft: false }
+        const hasAicraft = await hasAicraftProject(this.ctx.fs, this.projectPath(workspace.id, mainDirectory), signal)
+        return { workspaceId: workspace.id, mainDirectory, hasAicraft }
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof Error && (error.name === 'AbortError' || 'code' in error && error.code === 'FS_ABORTED')) throw error
+        const reason = messageOf(error) ?? externalMessage('projectReadFailed', error)
+        const source = resolve(mainDirectory, '.aicraft')
+        throw withUiMessage(new Error(`${source}: ${error instanceof Error ? error.message : String(error)}`, { cause: error }),
+          { ...reason, details: [source, ...reason.details ?? []] })
+      }
+    }))
   }
   // END_METHOD_AicraftService.projects
 
@@ -228,9 +263,9 @@ export class AicraftService extends TypertRemoteService {
    */
   @Remote
   @presentationErrors
-  async task(workspaceId: string, signal: AbortSignal): Promise<TaskSnapshot> {
+  async task(workspaceId: string, mainDirectory: string, signal: AbortSignal): Promise<TaskSnapshot> {
     return diagnosticOperation({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.task' }, { workspaceId: workspaceId }, async () => {
-      return readTaskView(this.ctx.fs, this.projectPath(workspaceId), signal)
+      return readTaskView(this.ctx.fs, this.projectPath(workspaceId, mainDirectory), signal)
 
     })
   }
@@ -243,13 +278,15 @@ export class AicraftService extends TypertRemoteService {
   @Remote
   @presentationErrors
   statistics(
-    workspaceId: string,
+    workspaceId: string, mainDirectory: string,
     taskId: string,
     sessionId: string | null,
     includeCost: boolean | undefined,
     signal: AbortSignal,
   ): Promise<ExecutionStatistics> {
-    return this.statisticsController.read(this.projectPath(workspaceId), taskId, sessionId, signal, includeCost)
+    const cwd = diagnosticAdmission({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.statistics' },
+      { workspaceId, taskId, sessionId }, () => this.projectPath(workspaceId, mainDirectory))
+    return this.statisticsController.read(cwd, taskId, sessionId, signal, includeCost)
   }
   // END_METHOD_AicraftService.statistics
 
@@ -273,7 +310,7 @@ export class AicraftService extends TypertRemoteService {
   }
   // END_METHOD_AicraftService.costStatus
 
-  private projectPath(workspaceId: string): string { return resolveProject(this.ctx, workspaceId) }
+  private projectPath(workspaceId: string, mainDirectory: string): string { return resolveProject(this.ctx, workspaceId, mainDirectory) }
 
   /**
    * Keep actual caller identity and the common outcome in the existing diagnostic channel.
@@ -296,7 +333,12 @@ export class AicraftService extends TypertRemoteService {
   /** Build trusted references from the actual tool execution, never model parameters.
    */
   contextForAgent(workspaceId: string, agent: Agent, callId: string, standing: SandboxExecutionPolicy): CallContext {
-    const projectRoot = this.projectPath(workspaceId)
+    const policy = this.ctx.get('execHostPolicy') as { currentHost(session: Agent['session']): { kind: string } } | undefined
+    const owner = this.ctx.workspaceRegistry.resolveBySession(agent.session.id)
+    if (owner && owner.id !== workspaceId || policy && policy.currentHost(agent.session).kind !== 'local') {
+      throw new OperationRefusal('access-denied', 'The caller must belong to the original local project')
+    }
+    const projectRoot = this.projectPath(workspaceId, agent.session.header.cwd!)
     if (!agent.session.header.cwd || resolve(agent.session.header.cwd) !== resolve(projectRoot)
       || resolve(standing.workspaceRoot) !== resolve(projectRoot)) throw withUiMessage(new OperationRefusal('access-denied', 'The actual caller and standing policy must belong to the registered project'), ownMessage({ key: 'reasonTheActualCallerAndStandingPolicyMustBelongToTheRegisteredProje' }))
     const callerRef = {} as CallerRef
@@ -308,10 +350,28 @@ export class AicraftService extends TypertRemoteService {
   /**
    * Build trusted panel context for the registered project without inventing a caller session.
    */
-  private panelContext(workspaceId: string): CallContext {
-    const projectRoot = this.projectPath(workspaceId)
+  private panelContext(workspaceId: string, mainDirectory: string): CallContext {
+    const projectRoot = this.projectPath(workspaceId, mainDirectory)
     return { workspaceId, projectRoot, source: 'panel', callId: randomUUID(), callerSessionId: null, callerRef: null,
       permissions: { mode: 'workspace-write', workspaceRoot: projectRoot } }
+  }
+
+  /** Return an established address refusal before invoking the owner of the mutation.
+   */
+  private panelOperation<T>(workspaceId: string, mainDirectory: string,
+    execute: (context: CallContext) => Promise<OperationResult<T>>): Promise<OperationResult<T>> {
+    let context: CallContext
+    try { context = this.panelContext(workspaceId, mainDirectory) }
+    catch (error) {
+      if (!(error instanceof OperationRefusal)) throw error
+      const callId = randomUUID()
+      return diagnosticOperation({ path: 'src/dsh-integration/service.ts' }, { workspaceId, callId }, async () => {
+        const problem = operationProblem({ callId }, error)
+        diagnosticEvent('operation.result', { outcome: 'rejected', problem })
+        return { operationStatus: 'rejected' as const, problem }
+      }, () => 'operation.rejected')
+    }
+    return execute(context)
   }
 
   /**
@@ -325,6 +385,86 @@ export class AicraftService extends TypertRemoteService {
     const task = snapshot.tasks[0]
     if (!task && !allowEmpty) throw withUiMessage(new OperationRefusal('not-found', 'No task is open in the calling project'), ownMessage({ key: 'reasonNoTaskIsOpenInTheCallingProject' }))
     return task
+  }
+
+  /** Expose only established query outcomes. DSH retains cancellation and delivery failures.
+   */
+  private agentReadResult<T>(context: CallContext, read: () => Promise<T>): Promise<OperationResult<T>> {
+    return this.forCall<OperationResult<T>>(context, async () => {
+      try { return { operationStatus: 'confirmed', value: await read() } }
+      catch (error) {
+        if (!(error instanceof OperationRefusal)) throw error
+        return { operationStatus: 'rejected', problem: operationProblem(context, error) }
+      }
+    })
+  }
+
+  /** Request a complete catalog in the caller's registered project.
+   */
+  listTemplatesForAgent(context: CallContext, signal: AbortSignal): Promise<OperationResult<ProcessView[]>> {
+    return this.agentReadResult(context, () => listProcessTemplates(this.ctx.fs, context.projectRoot, signal))
+  }
+
+  /** Project only the agreed definition fields, preserving stage order and optional description.
+   */
+  readTemplateForAgent(context: CallContext, processId: string, signal: AbortSignal): Promise<OperationResult<{
+    id: string
+    name: string
+    language: ProcessTemplateLanguage
+    steps: { id: string; title: string; description?: string; role: string; model: RunModel }[]
+  }>> {
+    return this.agentReadResult(context, async () => {
+      const { id, definition } = await readProcessTemplate(this.ctx.fs, context.projectRoot, processId, signal)
+      return { id, name: definition.name, language: definition.language,
+        steps: definition.steps.map(({ id, title, description, role, model }) => ({
+          id, title, ...(description === undefined ? {} : { description }), role,
+          model: { provider: model.provider, model: model.model, reasoningEffort: model.reasoningEffort },
+        })) }
+    })
+  }
+
+  /** Return the shared publication outcome before any independent project refresh.
+   */
+  createTaskForAgent(context: CallContext, request: CreateTaskRequest, signal: AbortSignal):
+  Promise<OperationResult<TaskCreationConfirmation>> {
+    return this.forCall<OperationResult<TaskCreationConfirmation>>(context, async () => {
+      try {
+        const assistant = this.assistants.caller(this.ctx, context, this.callers.get(context.callerRef!))
+        if (assistant?.created || assistant?.creating) throw new OperationRefusal('state-conflict',
+          'This task assistant is already associated with a creation request')
+        if (assistant) assistant.creating = true
+        try {
+          const value = await createTask(this.ctx.fs, this.ctx.subprocess, context.projectRoot, request, this.config, signal,
+            readProject, assistant?.preparation)
+          if (assistant) this.assistants.created(assistant, value.taskIdentifier)
+          return { operationStatus: 'confirmed', value }
+        } finally { if (assistant) assistant.creating = false }
+      } catch (error) {
+        signal.throwIfAborted()
+        if (error instanceof TaskCreationRefusal || error instanceof OperationRefusal) {
+          const problem = operationProblem(context, error)
+          return { operationStatus: 'rejected', problem: { ...problem, message: `This request did not create a task. ${problem.message}` } }
+        }
+        if (error instanceof Error && (error.name === 'AbortError' || 'code' in error && error.code === 'FS_ABORTED')) throw error
+        const problem = operationProblem(context, new Error('Could not confirm task creation after a file system error.', { cause: error }))
+        return { operationStatus: 'unknown', problem, verification: { operation: 'task', workspaceId: context.workspaceId, taskId: request.taskIdentifier } }
+      }
+    }, { taskId: request.taskIdentifier })
+  }
+
+  /** Select only the requested task's public fields without reconciling runs.
+   */
+  getTaskForAgent(context: CallContext, taskId: string, signal: AbortSignal): Promise<OperationResult<{
+    taskId: string
+    title: string
+    status: 'open' | 'completed' | 'cancelled'
+    stepStates: { id: string; status: StepData['status'] }[]
+  }>> {
+    return this.agentReadResult(context, async () => {
+      const task = await lookupTask(this.ctx.fs, context.projectRoot, taskId, signal)
+      return { taskId: task.taskId, title: task.title, status: task.status,
+        stepStates: task.stepStates.map(({ id, status }) => ({ id, status })) }
+    })
   }
 
   /**
@@ -382,9 +522,9 @@ export class AicraftService extends TypertRemoteService {
    */
   @Remote
   @presentationErrors
-  async project(workspaceId: string, signal: AbortSignal): Promise<ProjectView> {
+  async project(workspaceId: string, mainDirectory: string, signal: AbortSignal): Promise<ProjectView> {
     return diagnosticOperation({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.project' }, { workspaceId: workspaceId }, async () => {
-      const cwd = this.projectPath(workspaceId)
+      const cwd = this.projectPath(workspaceId, mainDirectory)
       await this.runs.reconcile(cwd)
       return readProject(this.ctx.fs, this.ctx.subprocess, cwd, this.config, signal)
 
@@ -444,8 +584,10 @@ export class AicraftService extends TypertRemoteService {
    */
   @Remote
   @presentationErrors
-  materials(workspaceId: string, taskId: string | null, signal: AbortSignal): Promise<MaterialGroup[]> {
-    return listMaterials(this.ctx.fs, this.projectPath(workspaceId), taskId, signal)
+  materials(workspaceId: string, mainDirectory: string, taskId: string | null, signal: AbortSignal): Promise<MaterialGroup[]> {
+    const cwd = diagnosticAdmission({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.materials' },
+      { workspaceId, taskId }, () => this.projectPath(workspaceId, mainDirectory))
+    return listMaterials(this.ctx.fs, cwd, taskId, signal)
   }
   // END_METHOD_AicraftService.materials
 
@@ -455,9 +597,9 @@ export class AicraftService extends TypertRemoteService {
    */
   @Remote
   @presentationErrors
-  async material(workspaceId: string, path: string, signal: AbortSignal): Promise<MaterialDocument> {
+  async material(workspaceId: string, mainDirectory: string, path: string, signal: AbortSignal): Promise<MaterialDocument> {
     return diagnosticOperation({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.material' }, { workspaceId: workspaceId }, async () => {
-      const cwd = this.projectPath(workspaceId)
+      const cwd = this.projectPath(workspaceId, mainDirectory)
       const document = await readMaterial(this.ctx.fs, cwd, path, signal)
       const snapshot = await readTaskSnapshot(this.ctx.fs, cwd, signal, false)
       return { ...document, readOnly: snapshot.openTasks.length > 1 }
@@ -472,8 +614,10 @@ export class AicraftService extends TypertRemoteService {
    */
   @Remote
   @presentationErrors
-  projectRules(workspaceId: string, signal: AbortSignal): Promise<MaterialDocument> {
-    return openProjectRules(this.ctx.fs, this.projectPath(workspaceId), this.config.lockWaitMs, signal)
+  projectRules(workspaceId: string, mainDirectory: string, signal: AbortSignal): Promise<MaterialDocument> {
+    const cwd = diagnosticAdmission({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.projectRules' },
+      { workspaceId }, () => this.projectPath(workspaceId, mainDirectory))
+    return openProjectRules(this.ctx.fs, cwd, this.config.lockWaitMs, signal)
   }
   // END_METHOD_AicraftService.projectRules
 
@@ -484,14 +628,14 @@ export class AicraftService extends TypertRemoteService {
   @Remote
   @presentationErrors
   saveMaterial(
-    workspaceId: string,
+    workspaceId: string, mainDirectory: string,
     path: string,
     text: string,
     version: string,
     signal: AbortSignal,
   ): Promise<OperationResult<MaterialDocument>> {
-    const context = this.panelContext(workspaceId)
-    return this.saveMaterialForCall(context, path, text, version, signal)
+    return this.panelOperation(workspaceId, mainDirectory, context =>
+      this.saveMaterialForCall(context, path, text, version, signal))
   }
   // END_METHOD_AicraftService.saveMaterial
 
@@ -513,14 +657,14 @@ export class AicraftService extends TypertRemoteService {
   @Remote
   @presentationErrors
   async setStepModel(
-    workspaceId: string,
+    workspaceId: string, mainDirectory: string,
     taskId: string,
     stepId: string,
     model: RunModel,
     signal: AbortSignal,
   ): Promise<ProjectView> {
     return diagnosticOperation({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.setStepModel' }, { workspaceId: workspaceId, taskId: taskId, stepId: stepId }, async () => {
-      const cwd = this.projectPath(workspaceId)
+      const cwd = this.projectPath(workspaceId, mainDirectory)
       await setStepModel(this.ctx.fs, this.config.lockWaitMs, this.runs.isActive, cwd, taskId, stepId, model, signal, (model,
         signal) => resolveModel(this.ctx, model, signal))
       return readProject(this.ctx.fs, this.ctx.subprocess, cwd, this.config, signal)
@@ -536,13 +680,13 @@ export class AicraftService extends TypertRemoteService {
   @Remote
   @presentationErrors
   async deleteStepMaterials(
-    workspaceId: string,
+    workspaceId: string, mainDirectory: string,
     taskId: string,
     stepId: string,
     signal: AbortSignal,
   ): Promise<ProjectView> {
     return diagnosticOperation({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.deleteStepMaterials' }, { workspaceId: workspaceId, taskId: taskId, stepId: stepId }, async () => {
-      const cwd = this.projectPath(workspaceId)
+      const cwd = this.projectPath(workspaceId, mainDirectory)
       await deleteStepMaterials(this.ctx.fs, this.config.lockWaitMs, this.runs.isActive, cwd, taskId, stepId, signal)
       return readProject(this.ctx.fs, this.ctx.subprocess, cwd, this.config, signal)
 
@@ -556,8 +700,10 @@ export class AicraftService extends TypertRemoteService {
    */
   @Remote
   @presentationErrors
-  settings(workspaceId: string, signal: AbortSignal): Promise<ProjectSettings> {
-    return readSettings(this.ctx.fs, this.projectPath(workspaceId), signal)
+  settings(workspaceId: string, mainDirectory: string, signal: AbortSignal): Promise<ProjectSettings> {
+    const cwd = diagnosticAdmission({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.settings' },
+      { workspaceId }, () => this.projectPath(workspaceId, mainDirectory))
+    return readSettings(this.ctx.fs, cwd, signal)
   }
   // END_METHOD_AicraftService.settings
 
@@ -568,14 +714,16 @@ export class AicraftService extends TypertRemoteService {
   @Remote
   @presentationErrors
   saveProcess(
-    workspaceId: string,
+    workspaceId: string, mainDirectory: string,
     id: string,
     definition: ProcessDefinition,
     version: string | null,
     templateLanguage: ProcessTemplateLanguage | null,
     signal: AbortSignal,
   ): Promise<ProcessDocument> {
-    return saveProcess(this.ctx.fs, this.projectPath(workspaceId), id, definition, version, this.config.lockWaitMs, signal,
+    const cwd = diagnosticAdmission({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.saveProcess' },
+      { workspaceId }, () => this.projectPath(workspaceId, mainDirectory))
+    return saveProcess(this.ctx.fs, cwd, id, definition, version, this.config.lockWaitMs, signal,
       templateLanguage)
   }
   // END_METHOD_AicraftService.saveProcess
@@ -587,13 +735,15 @@ export class AicraftService extends TypertRemoteService {
   @Remote
   @presentationErrors
   saveRole(
-    workspaceId: string,
+    workspaceId: string, mainDirectory: string,
     id: string,
     text: string,
     version: string | null,
     signal: AbortSignal,
   ): Promise<RoleDocument> {
-    return saveRole(this.ctx.fs, this.projectPath(workspaceId), id, text, version, this.config.lockWaitMs, signal)
+    const cwd = diagnosticAdmission({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.saveRole' },
+      { workspaceId }, () => this.projectPath(workspaceId, mainDirectory))
+    return saveRole(this.ctx.fs, cwd, id, text, version, this.config.lockWaitMs, signal)
   }
   // END_METHOD_AicraftService.saveRole
 
@@ -604,12 +754,14 @@ export class AicraftService extends TypertRemoteService {
   @Remote
   @presentationErrors
   deleteRole(
-    workspaceId: string,
+    workspaceId: string, mainDirectory: string,
     id: string,
     version: string,
     signal: AbortSignal,
   ): Promise<void> {
-    return deleteRole(this.ctx.fs, this.projectPath(workspaceId), id, version, this.config.lockWaitMs, signal)
+    const cwd = diagnosticAdmission({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.deleteRole' },
+      { workspaceId }, () => this.projectPath(workspaceId, mainDirectory))
+    return deleteRole(this.ctx.fs, cwd, id, version, this.config.lockWaitMs, signal)
   }
   // END_METHOD_AicraftService.deleteRole
 
@@ -620,12 +772,13 @@ export class AicraftService extends TypertRemoteService {
   @Remote
   @presentationErrors
   async stepPrompt(
-    workspaceId: string,
+    workspaceId: string, mainDirectory: string,
     taskId: string,
     stepId: string,
     signal: AbortSignal,
   ): Promise<string> {
-    const context = this.panelContext(workspaceId)
+    const context = diagnosticAdmission({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.stepPrompt' },
+      { workspaceId, taskId, stepId }, () => this.panelContext(workspaceId, mainDirectory))
     const path = `.aicraft/tasks/${taskId}/${stepId}/input-prompt.md`
     const result = await mutationResult<string>(context, { workspaceId, taskId, operation: 'material', path }, async (progress) => {
       const text = await openStepPrompt(this.ctx.fs, this.config.lockWaitMs, context.projectRoot, taskId, stepId, signal,
@@ -648,13 +801,16 @@ export class AicraftService extends TypertRemoteService {
   @Remote
   @presentationErrors
   defaultStepPrompt(
-    workspaceId: string,
+    workspaceId: string, mainDirectory: string,
     taskId: string,
     stepId: string,
     version: string,
     signal: AbortSignal,
   ): Promise<MaterialDocument> {
-    return defaultStepPrompt(this.ctx.fs, this.config.lockWaitMs, this.projectPath(workspaceId), taskId, stepId, version, signal)
+    const cwd = diagnosticAdmission({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.defaultStepPrompt' },
+      { workspaceId, taskId, stepId }, () => this.projectPath(workspaceId, mainDirectory))
+    return defaultStepPrompt(this.ctx.fs, this.config.lockWaitMs, cwd,
+      taskId, stepId, version, signal)
   }
   // END_METHOD_AicraftService.defaultStepPrompt
 
@@ -671,40 +827,60 @@ export class AicraftService extends TypertRemoteService {
   @Remote
   @presentationErrors
   startStep(
-    workspaceId: string,
+    workspaceId: string, mainDirectory: string,
     taskId: string,
     stepId: string,
     model: RunModel | null,
     attemptId: string,
     signal: AbortSignal,
   ): Promise<OperationResult<RunObservation>> {
-    return this.runs.start(this.panelContext(workspaceId), taskId, stepId, attemptId, model, signal)
+    return this.panelOperation(workspaceId, mainDirectory, context =>
+      this.runs.start(context, taskId, stepId, attemptId, model, signal, 'standalone'))
   }
   // END_METHOD_AicraftService.startStep
 
   /**
    * START_METHOD_AicraftService.startStepForAgent
-   * Authorized agent entry; the executor inherits standing permissions, not a one-call grant.
+   * Authorized agent entry using the selected native launch kind.
    */
   async startStepForAgent(context: CallContext, expectedStep: string, attemptId: string,
-    signal: AbortSignal): Promise<OperationResult<RunObservation>> {
+    signal: AbortSignal, kind: LaunchKind = 'spawn-in-process'): Promise<OperationResult<RunObservation>> {
     return this.forCall<OperationResult<RunObservation>>(context, async () => {
       const selected = await readResult(context, async () => (await this.openTaskForAgent(context, signal))!)
       if (selected.operationStatus !== 'confirmed') return selected
-      return this.forCall(context, () => this.runs.start(context, selected.value.id, expectedStep, attemptId, null, signal),
-        { taskId: selected.value.id, stepId: expectedStep })
+      let assistant
+      try { assistant = this.assistants.caller(this.ctx, context, this.callers.get(context.callerRef!)) }
+      catch (error) {
+        if (!(error instanceof OperationRefusal)) throw error
+        return { operationStatus: 'rejected', problem: operationProblem(context, error) }
+      }
+      if (assistant && (kind !== 'standalone' || assistant.created?.taskId !== selected.value.id)) {
+        const reason = !assistant.created ? 'The task assistant has no confirmed task'
+          : kind !== 'standalone' ? 'The task assistant requires standalone=true'
+            : 'The open task differs from the task created by this assistant'
+        return { operationStatus: 'rejected', problem: operationProblem(context, new OperationRefusal('state-conflict', reason)) }
+      }
+      const original = assistant ? { ...context, assistantTaskId: assistant.created!.taskId } : context
+      return this.forCall(original, () => this.runs.start(original, selected.value.id, expectedStep, attemptId, null, signal, kind,
+        assistant ? run => this.assistants.launched(assistant, run) : undefined), { taskId: selected.value.id, stepId: expectedStep })
     })
   }
   // END_METHOD_AicraftService.startStepForAgent
 
-  /** Read one attempt without reconciliation or execution.
+  /** START_METHOD_AicraftService.run
+   * Read one attempt without reconciliation or execution.
    */
   @Remote
   @presentationErrors
-  run(workspaceId: string, taskId: string, runId: string | null, attemptId: string | null,
+  run(workspaceId: string, mainDirectory: string, taskId: string, runId: string | null, attemptId: string | null,
     expectedWorkspaceId: string | null, messageRef: MessageRef | null, signal: AbortSignal): Promise<OperationResult<RunObservation>> {
-    return this.observeRunForCall(this.panelContext(workspaceId), taskId, runId, attemptId, expectedWorkspaceId, messageRef, signal)
+    const context = diagnosticAdmission({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.run' },
+      { workspaceId, taskId, runId: runId ?? undefined }, () => this.panelContext(workspaceId, mainDirectory))
+    return this.observeRunForCall(context, taskId, runId, attemptId,
+      expectedWorkspaceId, messageRef, signal)
   }
+
+  // END_METHOD_AicraftService.run
 
   /** Route either transport to the shared saved-attempt observation.
    */
@@ -753,8 +929,11 @@ export class AicraftService extends TypertRemoteService {
    */
   @Remote
   @presentationErrors
-  prepare(workspaceId: string, request: InitializeProjectRequest, signal: AbortSignal): Promise<ProjectView> {
-    return prepareProject(this.ctx.fs, this.ctx.subprocess, this.projectPath(workspaceId), this.config, signal, request, readProject)
+  prepare(workspaceId: string, mainDirectory: string, request: InitializeProjectRequest, signal: AbortSignal): Promise<ProjectView> {
+    const cwd = diagnosticAdmission({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.prepare' },
+      { workspaceId }, () => this.projectPath(workspaceId, mainDirectory))
+    return prepareProject(this.ctx.fs, this.ctx.subprocess, cwd,
+      this.config, signal, request, readProject)
   }
   // END_METHOD_AicraftService.prepare
 
@@ -768,9 +947,17 @@ export class AicraftService extends TypertRemoteService {
    */
   @Remote
   @presentationErrors
-  async createTask(workspaceId: string, request: CreateTaskRequest, signal: AbortSignal): Promise<TaskCreationConfirmation> {
+  async createTask(workspaceId: string, mainDirectory: string, request: CreateTaskRequest,
+    signal: AbortSignal): Promise<TaskCreationConfirmation> {
     try {
-      return await createTask(this.ctx.fs, this.ctx.subprocess, this.projectPath(workspaceId), request, this.config, signal, readProject)
+      let cwd: string
+      try { cwd = diagnosticAdmission({ path: 'src/dsh-integration/service.ts', method: 'AicraftService.createTask' },
+        { workspaceId, taskId: request.taskIdentifier }, () => this.projectPath(workspaceId, mainDirectory)) }
+      catch (error) {
+        if (!(error instanceof OperationRefusal)) throw error
+        throw new TaskCreationRefusal(request.taskIdentifier, error, false)
+      }
+      return await createTask(this.ctx.fs, this.ctx.subprocess, cwd, request, this.config, signal, readProject)
     } catch (error) { throw creationFailure(error) }
   }
   // END_METHOD_AicraftService.createTask
@@ -779,7 +966,7 @@ export class AicraftService extends TypertRemoteService {
    * START_METHOD_AicraftService.workspaceForAgent
    * Resolve the registered project matching the calling agent's working directory.
    */
-  workspaceForAgent(cwd: string): string { return workspaceForAgent(this.ctx, cwd) }
+  workspaceForAgent(agent: Agent): Promise<string> { return workspaceForAgent(this.ctx, agent) }
   // END_METHOD_AicraftService.workspaceForAgent
 
   /**
@@ -794,12 +981,13 @@ export class AicraftService extends TypertRemoteService {
   @Remote
   @presentationErrors
   completeStep(
-    workspaceId: string,
+    workspaceId: string, mainDirectory: string,
     taskId: string,
     stepId: string,
     signal: AbortSignal,
   ): Promise<OperationResult<TaskChangeConfirmation>> {
-    return this.changeTask(this.panelContext(workspaceId), taskId, 'complete', stepId, signal)
+    return this.panelOperation(workspaceId, mainDirectory, context =>
+      this.changeTask(context, taskId, 'complete', stepId, signal))
   }
   // END_METHOD_AicraftService.completeStep
 
@@ -810,12 +998,13 @@ export class AicraftService extends TypertRemoteService {
   @Remote
   @presentationErrors
   goToStep(
-    workspaceId: string,
+    workspaceId: string, mainDirectory: string,
     taskId: string,
     stepId: string,
     signal: AbortSignal,
   ): Promise<OperationResult<TaskChangeConfirmation>> {
-    return this.changeTask(this.panelContext(workspaceId), taskId, 'goto', stepId, signal)
+    return this.panelOperation(workspaceId, mainDirectory, context =>
+      this.changeTask(context, taskId, 'goto', stepId, signal))
   }
   // END_METHOD_AicraftService.goToStep
 
@@ -826,13 +1015,14 @@ export class AicraftService extends TypertRemoteService {
   @Remote
   @presentationErrors
   returnStep(
-    workspaceId: string,
+    workspaceId: string, mainDirectory: string,
     taskId: string,
     fromStepId: string,
     stepId: string,
     signal: AbortSignal,
   ): Promise<OperationResult<TaskChangeConfirmation>> {
-    return this.changeTask(this.panelContext(workspaceId), taskId, 'return', stepId, signal, fromStepId)
+    return this.panelOperation(workspaceId, mainDirectory, context =>
+      this.changeTask(context, taskId, 'return', stepId, signal, fromStepId))
   }
   // END_METHOD_AicraftService.returnStep
 
@@ -843,12 +1033,13 @@ export class AicraftService extends TypertRemoteService {
   @Remote
   @presentationErrors
   skipStep(
-    workspaceId: string,
+    workspaceId: string, mainDirectory: string,
     taskId: string,
     stepId: string,
     signal: AbortSignal,
   ): Promise<OperationResult<TaskChangeConfirmation>> {
-    return this.changeTask(this.panelContext(workspaceId), taskId, 'skip', stepId, signal)
+    return this.panelOperation(workspaceId, mainDirectory, context =>
+      this.changeTask(context, taskId, 'skip', stepId, signal))
   }
   // END_METHOD_AicraftService.skipStep
 
@@ -862,8 +1053,10 @@ export class AicraftService extends TypertRemoteService {
    */
   @Remote
   @presentationErrors
-  closeTask(workspaceId: string, taskId: string, signal: AbortSignal): Promise<OperationResult<TaskChangeConfirmation>> {
-    return this.changeTask(this.panelContext(workspaceId), taskId, 'close', null, signal)
+  closeTask(workspaceId: string, mainDirectory: string, taskId: string,
+    signal: AbortSignal): Promise<OperationResult<TaskChangeConfirmation>> {
+    return this.panelOperation(workspaceId, mainDirectory, context =>
+      this.changeTask(context, taskId, 'close', null, signal))
   }
   // END_METHOD_AicraftService.closeTask
 
@@ -873,8 +1066,10 @@ export class AicraftService extends TypertRemoteService {
    */
   @Remote
   @presentationErrors
-  reopenTask(workspaceId: string, taskId: string, signal: AbortSignal): Promise<OperationResult<TaskChangeConfirmation>> {
-    return this.changeTask(this.panelContext(workspaceId), taskId, 'reopen', null, signal)
+  reopenTask(workspaceId: string, mainDirectory: string, taskId: string,
+    signal: AbortSignal): Promise<OperationResult<TaskChangeConfirmation>> {
+    return this.panelOperation(workspaceId, mainDirectory, context =>
+      this.changeTask(context, taskId, 'reopen', null, signal))
   }
   // END_METHOD_AicraftService.reopenTask
 
@@ -898,6 +1093,8 @@ export async function resolveModel(ctx: Context, assignment: RunModel, signal: A
  */
 function creationFailure(error: unknown): unknown {
   if (error instanceof TaskCreationRefusal) return new RemoteError('aicraft/task-not-created', error.message,
-    { taskIdentifier: error.taskIdentifier, outcome: 'not-created', ...(messageOf(error) ? { uiMessage: messageOf(error) } : {}) }, { cause: error })
+    { taskIdentifier: error.taskIdentifier, outcome: 'not-created',
+      ...(error.blockedByOpenTasks ? { blockedByOpenTasks: true } : {}),
+      ...(messageOf(error) ? { uiMessage: messageOf(error) } : {}) }, { cause: error })
   return error
 }

@@ -34,6 +34,17 @@
           }
         ]
       }
+    },
+    {
+      "files": ["src/client/logic/**"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [
+          "react", "react/*", "react-dom", "react-dom/*",
+          "@deepseek-ai/dsh-client-ui-*", "@deepseek-ai/dsh-client-ui-*/**", "**/*.tsx",
+          "**/panel-ports.ts"
+        ] }],
+        "no-restricted-globals": ["error", "window", "document"]
+      }
     }
   ]
 }

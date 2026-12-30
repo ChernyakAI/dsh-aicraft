@@ -3,25 +3,17 @@
  * DESCRIPTION: Reconcile shared profile fields with native settings revisions and connection generations
  */
 import type { Context } from '@deepseek-ai/cordis';
+import { type AssistantMutation, type AssistantSnapshot, type AssistantWrite, type AssistantVersion } from './assistant-profile.ts';
 import type { ProjectSelection } from './project-selection.ts';
-import type { AppearanceSnapshot, ProfileSnapshot } from './profile-snapshot.ts';
-export type { ProjectSelection } from './project-selection.ts';
-/** Independent selection read and write facts on the shared namespace revision.*/
-export interface ProjectSelectionSnapshot extends ProfileSnapshot {
-    selection?: ProjectSelection;
-    attemptedSelection?: ProjectSelection;
-}
-/** Cost has its own read and write outcomes, independent of the native theme namespace.*/
-export interface CostPreferenceSnapshot extends ProfileSnapshot {
-    enabled?: boolean;
-    epoch: number;
-}
+import type { AppearanceSnapshot, CostPreferenceSnapshot, ProjectSelectionSnapshot } from './profile-snapshot.ts';
 /**
  * Own native profile observation independently of the settings page.
  */
 export declare class ProfileSettings {
     private readonly ctx;
     private state;
+    private assistant;
+    private assistantTrusted;
     private cost;
     private selection;
     private listeners;
@@ -46,6 +38,32 @@ export declare class ProfileSettings {
     getCostSnapshot: () => CostPreferenceSnapshot;
     /** Read selection facts independently of theme and cost.*/
     getProjectSelectionSnapshot: () => ProjectSelectionSnapshot;
+    /** Observe profile values even without a selected project.*/
+    getAssistantSnapshot: () => AssistantSnapshot;
+    /** Share the existing revision gate and subscribers while retaining an independent read failure.
+     */
+    private publishAssistant;
+    /** Refresh within the same connection. Never interpret a read failure as absent settings.
+     */
+    readAssistant: () => Promise<{
+        values: Readonly<{
+            assistantModel: Readonly<import("./assistant-profile.ts").AssistantModel>;
+            assistantInstruction: string;
+            missing: readonly import("./assistant-profile.ts").AssistantField[];
+        }>;
+        generation: number;
+        revision: number;
+        writable: boolean;
+    }>;
+    /** Keep reset progress and its outcome across page mounts, independently of profile reads.
+     */
+    private publishReset;
+    /** Admit a single reset per connection until the write and reconciliation have settled.
+     */
+    writeAssistant: (version: AssistantVersion, ...action: AssistantMutation) => Promise<AssistantWrite>;
+    /** Use the draft's original generation and revision, never the latest revision of an unrelated edit.
+     */
+    private mutateAssistant;
     /** Observe changes until the caller releases its subscription.*/
     subscribe: (listener: () => void) => (() => void);
     private publish;

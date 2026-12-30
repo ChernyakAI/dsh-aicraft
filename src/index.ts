@@ -43,4 +43,4 @@ export function apply(ctx: Context, config: Config): void {
 // END_METHOD_apply
 
 // Expose the same diagnostic channel used by the installed server bundle to in-process checking tools.
-export { diagnosticContext, observeDiagnostics } from './dsh-integration/diagnostics.ts'
+export { diagnosticContext, diagnosticRunSettlement, observeDiagnostics } from './dsh-integration/diagnostics.ts'

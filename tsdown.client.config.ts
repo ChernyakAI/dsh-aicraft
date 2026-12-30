@@ -17,7 +17,7 @@ export default defineConfig({
   dts: false,
   clean: false,
   deps: {
-    neverBundle: ['react', 'react/jsx-runtime', 'react-dom/client', '@deepseek-ai/dsh-client-ui-dockkit/client', '@deepseek-ai/dsh-client-ui-primitives/client'],
+    neverBundle: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/dsh-client-ui-dockkit/client', '@deepseek-ai/dsh-client-ui-primitives/client'],
     // Protocol helpers are npm code, not entries in DSH's browser module table.
     alwaysBundle: ['zod', '@deepseek-ai/dsh-typert-protocol/remote-info'],
   },
